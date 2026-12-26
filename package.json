@@ -4,7 +4,6 @@
   "type": "module",
   "scripts": {
     "setup": "npm install && playwright install --with-deps --only-shell chromium",
-    "start": "node test/server.js",
     "test": "npm run test:unit && npm run test:browser",
     "test:unit": "node --test test/*.test.js",
     "test:browser": "playwright test"

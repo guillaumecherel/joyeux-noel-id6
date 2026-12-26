@@ -1,7 +1,7 @@
-// Placeholder: draws the title. Game logic is exported so unit tests can import it.
-export const TITLE = 'Joyeux Noël';
+// Placeholder: draws the title. A classic script, not a module, so that index.html also works from file://.
+const TITLE = 'Joyeux Noël';
 
-export function start(canvas) {
+function start(canvas) {
   canvas.width = canvas.clientWidth;
   canvas.height = canvas.clientHeight;
   const ctx = canvas.getContext('2d');

@@ -2,9 +2,10 @@
 
 Small JavaScript game, served by GitHub Pages from the repo root. Must stay light to load.
 
-- No build step, no runtime dependencies: `index.html` + `game.js` (plain ES modules). Ideally a single JS file, not a strict rule.
+- No build step, no runtime dependencies: `index.html` + `game.js`, a single JS file.
+- The game must work by opening `index.html` directly (`file://`), without a server: `game.js` is a classic script, so no `import`/`export`, and no `fetch` of local files.
 - Only dev dependency: Playwright (Chromium). Don't add others without a good reason.
-- Test every change: logic in `test/*.test.js` (`node --test`), browser in `test/*.spec.js` (Playwright).
+- Test every change: logic in `test/*.test.js` (`node --test`, which loads `game.js` with `node:vm`), browser in `test/*.spec.js` (Playwright, on the `file://` page).
 
 ## Sandbox
 
