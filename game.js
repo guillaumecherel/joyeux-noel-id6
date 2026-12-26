@@ -834,7 +834,7 @@ const titleScene = {
     put(text('TURBO', { size: big, cols: FIRE, depth: big, skew: 0.18, side: '#7a1248' }), lx - 2 * big, ly + drop(0.1));
     put(text('NOËL', { size: big, cols: ICE, depth: big, skew: 0.18, side: '#23308e' }), lx + 3 * big, ly + 9.5 * big + drop(0.35));
     if (this.t > 0.8 && (this.go ? this.go * 12 : this.t * 1.7) % 1 < 0.65) put(text(input.isTouch ? 'TOUCHE POUR DÉCOLLER' : 'APPUIE SUR ENTRÉE', { cols: GOLD, size: land ? 2 : 1 }), lx, land ? H * 0.56 : H * 0.345);
-    if (this.t > 1) put(text(input.isTouch ? 'GLISSE LE DOIGT POUR PILOTER' : 'FLÈCHES OU ZQSD : 8 DIRECTIONS', {}), land ? lx : W / 2, land ? H * 0.56 + 20 : H * 0.345 + 16);
+    if (this.t > 1) put(text(input.isTouch ? '8 FLÈCHES POUR PILOTER' : 'FLÈCHES OU ZQSD : 8 DIRECTIONS', {}), land ? lx : W / 2, land ? H * 0.56 + 20 : H * 0.345 + 16);
     const cam = { x: W / 2, y: H / 2, z: 1 }, s = this.sleigh(), f = floor(this.t * 9) % 6;
     drawParts([SNOW, FLAME], cam);
     // Two pairs of reindeer, the far one first.
@@ -935,7 +935,7 @@ const gameScene = {
     const reach = min(W, H) * 0.24, k = 1 - exp(-dt * 2.6), m = clamp(speed / 330);
     this.off.x += (((g.vx / (speed || 1)) * m * reach * (W > H ? 1.5 : 1)) - this.off.x) * k;
     this.off.y += (((g.vy / (speed || 1)) * m * reach * (W > H ? 1 : 1.5)) - this.off.y) * k;
-    this.cam.x = g.x + this.off.x; this.cam.y = g.y - ALT / 2 + this.off.y;
+    this.cam.x = g.x + this.off.x; this.cam.y = g.y - ALT / 2 + this.off.y + (H - freeHeight()) / 2; // centred above the touch arrows
     this.shake = max(0, this.shake - dt * 14); this.flash = max(0, this.flash - dt * 4); this.pop = max(0, this.pop - dt * 5);
     this.trail(dt, speed, tier);
     moveParts(dt);
@@ -1011,10 +1011,10 @@ const gameScene = {
   },
   /** Arrow over the next house, or at the edge of the screen when it is out of sight. */
   pointer(h, cam, px, py) {
-    const x = sx(h.x, cam), y = sy(h.y, cam), hop = round(abs(sin(clock * 6)) * 5);
-    if (x > 12 && x < W - 12 && y > 40 && y < H - 4) { put(memo('arrow', () => pixels(['kkkkkkkkk', 'kyyyyyyyk', 'kywyyyyok', '.kyyyyok.', '..kyyok..', '...kok...', '....k....'], { k: INK, y: '#ffe25a', w: '#fff', o: '#ff9a2e' })), x, y - 40 - hop, 0.5, 1, 2); return; }
-    const a = atan2(y - py, x - px), r = min(abs((W / 2 - 24) / (cos(a) || 1e-3)), abs((H / 2 - 24) / (sin(a) || 1e-3)));
-    const ax = W / 2 + cos(a) * (r + hop - 5), ay = H / 2 + sin(a) * (r + hop - 5);
+    const x = sx(h.x, cam), y = sy(h.y, cam), hop = round(abs(sin(clock * 6)) * 5), fh = freeHeight();
+    if (x > 12 && x < W - 12 && y > 40 && y < fh - 4) { put(memo('arrow', () => pixels(['kkkkkkkkk', 'kyyyyyyyk', 'kywyyyyok', '.kyyyyok.', '..kyyok..', '...kok...', '....k....'], { k: INK, y: '#ffe25a', w: '#fff', o: '#ff9a2e' })), x, y - 40 - hop, 0.5, 1, 2); return; }
+    const a = atan2(y - py, x - px), r = min(abs((W / 2 - 24) / (cos(a) || 1e-3)), abs((fh / 2 - 24) / (sin(a) || 1e-3)));
+    const ax = W / 2 + cos(a) * (r + hop - 5), ay = fh / 2 + sin(a) * (r + hop - 5);
     for (const [s, c] of [[14, INK], [10, '#ffe25a']]) { ctx.fillStyle = c; ctx.beginPath(); for (const [d, l] of [[0, s], [2.45, s], [PI, s * 0.3], [-2.45, s]]) ctx.lineTo(ax + cos(a + d) * l, ay + sin(a + d) * l); ctx.fill(); }
   },
   hud(tier) {
@@ -1044,15 +1044,35 @@ const gameScene = {
       put(text(w.str, { size: textBits(w.str)[0].length * s + 20 > W ? 2 : s, cols: w.cols, depth: 3, skew: 0.18 }), W / 2 + out * 40, H * 0.2, 0.5, 0.5, 1 + (1 - k) * 1.6);
       ctx.globalAlpha = 1;
     }
-    drawMute(); drawStick();
+    drawMute(); drawPad();
   },
 };
 const clockText = (t) => `${floor(t / 60)}:${String(floor(t % 60)).padStart(2, '0')}`;
-function drawMute() { put(text(snd.muted ? 'SON : NON' : input.isTouch ? 'SON : OUI' : 'M : SON', { cols: ['#c8dcff'] }), W - 6, H - 4, 1, 1); }
-function drawStick() {
-  const s = input.touch;
-  if (!s) return;
-  ctx.globalAlpha = 0.35; put(disc(56, '#ffffff'), s.x, s.y); ctx.globalAlpha = 0.8; put(disc(24, '#ec3144'), s.x + input.x * 16, s.y + input.y * 16); ctx.globalAlpha = 1;
+function drawMute() { put(text(snd.muted ? 'SON : NON' : input.isTouch ? 'SON : OUI' : 'M : SON', { cols: ['#c8dcff'] }), input.isTouch ? 6 : W - 6, H - 4, input.isTouch ? 0 : 1, 1); }
+// Touch screens: eight arrows in a ring at the bottom, sized for a thumb (in CSS px) whatever the pixel scale.
+function pad() {
+  const u = W / (canvas.clientWidth || W), tall = H >= W, R = min(76, (H / u) * 0.18) * u, size = round(R * 0.74), out = R + size / 2;
+  return { x: tall ? W / 2 : W - out - 14 * u, y: H - out - (tall ? 26 : 12) * u, R, size, out, top: tall ? H - out * 2 - 34 * u : H };
+}
+/** Height of the picture that the arrows leave free. */
+const freeHeight = () => (input.isTouch ? pad().top : H);
+const padButton = (k, size, on) => memo('pad' + [k, size, on], () => sprite(size, size, (x) => {
+  const a = (k * PI) / 4, m = size / 2;
+  for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+    const dx = i + 0.5 - m, dy = j + 0.5 - m, d = hypot(dx, dy) / m, f = (dx * cos(a) + dy * sin(a)) / m, s = abs(-dx * sin(a) + dy * cos(a)) / m;
+    if (d > 1) continue;
+    const arrow = (g) => (f > -0.06 - g && f < 0.62 + g * 1.5 && s < (0.62 - f) * 0.8 + g * 1.4) || (f > -0.55 - g && f <= 0 && s < 0.17 + g);
+    x.fillStyle = arrow(0) ? (on ? '#ffffff' : '#ffe25a') : arrow(0.1) || d > 0.92 ? INK : on ? '#ec3144' : '#1a1033a0';
+    x.fillRect(i, j, 1, 1);
+  }
+}));
+function drawPad() {
+  if (!input.isTouch) return;
+  const p = pad();
+  for (let k = 0; k < 8; k++) {
+    const dx = cos((k * PI) / 4), dy = sin((k * PI) / 4), on = input.x === round(dx) && input.y === round(dy);
+    put(padButton(k, p.size, on), p.x + dx * p.R, p.y + dy * p.R);
+  }
 }
 
 // ── Finale ──
@@ -1195,29 +1215,29 @@ function listen() {
   addEventListener('resize', resize);
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (KEYS[e.code]) { held.add(e.code); readKeys(); e.preventDefault(); if (scene === titleScene && !e.repeat) scene.start(); } else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') { e.preventDefault(); if (!e.repeat) scene.start(); } else if (e.key.toLowerCase() === 'm' && !e.repeat) toggleMute();
+    if (KEYS[e.code]) { input.isTouch = false; held.add(e.code); readKeys(); e.preventDefault(); if (scene === titleScene && !e.repeat) scene.start(); } else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') { e.preventDefault(); if (!e.repeat) scene.start(); } else if (e.key.toLowerCase() === 'm' && !e.repeat) toggleMute();
   });
   addEventListener('keyup', (e) => { if (held.delete(e.code)) readKeys(); });
   addEventListener('blur', () => { held.clear(); input.touch = null; readKeys(); });
   document.addEventListener('visibilitychange', () => { if (snd.ac) document.hidden ? snd.ac.suspend() : snd.ac.resume(); });
-  // Touch: a stick appears under the finger, snapped to 8 directions.
+  // Touch: the arrow nearest to the finger is held; the finger may slide from one to the next.
   const at = (e) => { const r = canvas.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H }; };
+  const steer = (p) => {
+    const c = pad(), dx = p.x - c.x, dy = p.y - c.y;
+    if (hypot(dx, dy) < c.R * 0.25) return; // the middle keeps the last direction
+    const a = (round(atan2(dy, dx) / (PI / 4)) * PI) / 4;
+    input.x = round(cos(a)); input.y = round(sin(a));
+  };
   canvas.addEventListener('pointerdown', (e) => {
     const p = at(e);
     input.isTouch = e.pointerType !== 'mouse';
-    if (scene !== titleScene && p.x > W - 62 && p.y > H - 24) return toggleMute();
-    if (scene === gameScene) { if (input.isTouch && !input.touch) input.touch = { ...p, id: e.pointerId }; } else scene.start();
+    if (scene !== titleScene && (input.isTouch ? p.x < 62 : p.x > W - 62) && p.y > H - 24) return toggleMute();
+    if (scene === gameScene) { const c = pad(); if (input.isTouch && hypot(p.x - c.x, p.y - c.y) < c.out * 1.15) { input.touch = { id: e.pointerId }; steer(p); } } else scene.start();
   });
   // Browsers only allow sound from a finished tap, not from the first contact.
   addEventListener('pointerup', () => { if (snd.ac && snd.ac.state === 'suspended') snd.ac.resume(); });
   addEventListener('pointermove', (e) => {
-    const s = input.touch;
-    if (!s || s.id !== e.pointerId) return;
-    const p = at(e), dx = p.x - s.x, dy = p.y - s.y, d = hypot(dx, dy);
-    if (d < 7) return;
-    const a = (round(atan2(dy, dx) / (PI / 4)) * PI) / 4;
-    input.x = round(cos(a)); input.y = round(sin(a));
-    if (d > 32) { s.x = p.x - (dx / d) * 32; s.y = p.y - (dy / d) * 32; } // the stick follows the finger
+    if (input.touch && input.touch.id === e.pointerId) steer(at(e));
   });
   for (const n of ['pointerup', 'pointercancel']) addEventListener(n, (e) => { if (input.touch && input.touch.id === e.pointerId) { input.touch = null; readKeys(); } });
 }

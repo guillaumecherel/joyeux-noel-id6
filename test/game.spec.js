@@ -51,13 +51,31 @@ test('the last house leads to the message and the fireworks, then to a new game'
   await inGame(page);
 });
 
-test('on a phone, the finger is an 8-way stick', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.evaluate(() => setScene(gameScene));
-  const send = (type, x, y) => page.evaluate(([t, a, b]) => canvas.dispatchEvent(new PointerEvent(t, { pointerId: 5, pointerType: 'touch', clientX: a, clientY: b, bubbles: true })), [type, x, y]);
-  await send('pointerdown', 200, 600);
-  await send('pointermove', 250, 645);
-  expect(await page.evaluate(() => [input.x, input.y])).toEqual([1, 1]);
-  await send('pointerup', 250, 645);
-  expect(await page.evaluate(() => [input.x, input.y])).toEqual([0, 0]);
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
+
+  for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    test(`eight arrows steer the sleigh, ${size.width}×${size.height}`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await page.waitForFunction((w) => canvas.clientWidth === w && W > 0 && (W > H) === (canvas.clientWidth > canvas.clientHeight), size.width);
+      await page.evaluate(() => setScene(gameScene));
+      const send = (type, x, y) => page.evaluate(([t, a, b]) => canvas.dispatchEvent(new PointerEvent(t, { pointerId: 5, pointerType: 'touch', clientX: a, clientY: b, bubbles: true })), [type, x, y]);
+      const held = () => page.evaluate(() => [input.x + 0, input.y + 0]); // + 0: no -0
+      const buttons = await page.evaluate(() => { const p = pad(), k = canvas.clientWidth / W; return [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]].map(([x, y]) => { const l = Math.hypot(x, y); return { x: (p.x + (x / l) * p.R) * k, y: (p.y + (y / l) * p.R) * k, r: (p.size / 2) * k, dir: [x, y] }; }); });
+      for (const b of buttons) { // on the screen, big enough, and each one gives its direction
+        expect(b.x - b.r > 0 && b.x + b.r < size.width && b.y + b.r < size.height && b.y - b.r > size.height * 0.4).toBe(true);
+        expect(b.r * 2).toBeGreaterThan(44);
+        await send('pointerdown', b.x, b.y);
+        expect(await held()).toEqual(b.dir);
+        await send('pointerup', b.x, b.y);
+        expect(await held()).toEqual([0, 0]);
+      }
+      await send('pointerdown', buttons[0].x, buttons[0].y);
+      await send('pointermove', buttons[1].x, buttons[1].y); // sliding to the next arrow
+      expect(await held()).toEqual([1, 1]);
+      await send('pointerup', 0, 0);
+      await send('pointerdown', 100, 60); // elsewhere: nothing
+      expect(await held()).toEqual([0, 0]);
+    });
+  }
 });
