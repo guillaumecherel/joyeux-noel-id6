@@ -21,7 +21,7 @@ test('the title is drawn and nothing else is downloaded', async ({ page }) => {
   await expect(page).toHaveTitle('Joyeux Noël');
   await page.waitForFunction(() => titleScene.t > 0.5);
   expect(await colors(page)).toBeGreaterThan(60);
-  expect(requests).toEqual(['index.html', 'game.js']);
+  expect(requests.map((r) => r.replace(/\?\d+$/, '?now'))).toEqual(['index.html', 'game.js?now']);
 });
 
 test('arrow keys fly the sleigh, with music, and it delivers', async ({ page }) => {
