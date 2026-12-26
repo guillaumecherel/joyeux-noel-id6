@@ -22,9 +22,10 @@ const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = Math.i
 
 // ───────────────────────────── 1. Course ─────────────────────────────
 
-const UNIT = 112; // world pixels per letter unit (an "o" is 2 units high)
-const HOUSE_GAP = 88; // distance between two houses along a letter
-const HOUSE_MIN = 60; // never closer than this, where strokes meet
+const UNIT = 120; // world pixels per letter unit (an "o" is 2 units high)
+const HOUSE_GAP = 14; // along a street, between two attempts to build
+const HOUSE_MIN = 16; // never closer than this, where streets meet
+const STREET = 23; // a hamlet spreads this far from the middle of its street
 
 // Baseline at y = 0, y down. A stroke is a list of smooth curves joined by corners: [curve, curve…], a curve is
 // [x, y, x, y…]. The direction of each stroke is the one the player flies.
@@ -84,14 +85,28 @@ function spline(pts, every) {
 
 function makeCourse() {
   const strokes = [], houses = [], lamps = [], links = [];
-  const far = (x, y, d) => houses.every((h) => hypot(h.x - x, h.y - y) >= d);
+  const near = new Map(); // houses by squares of 32 px, the largest distance asked for
+  const far = (x, y, d) => {
+    const a = floor(x / 32), b = floor(y / 32);
+    for (let j = b - 1; j <= b + 1; j++) for (let i = a - 1; i <= a + 1; i++) for (const h of near.get(i * 65536 + j) || []) if ((h.x - x) ** 2 + (h.y - y) ** 2 < d * d) return false;
+    return true;
+  };
+  const addHouse = (h) => { const k = floor(h.x / 32) * 65536 + floor(h.y / 32); if (!near.has(k)) near.set(k, []); near.get(k).push(h); houses.push(h); };
   for (const line of LINES) {
     for (const curves of line.strokes) {
       const path = [];
       for (const c of curves) {
         const px = c.map((v, i) => (v + (i % 2 ? line.y : line.x)) * UNIT);
         path.push(...spline(px, 6));
-        for (const [x, y] of spline(px, HOUSE_GAP)) if (far(x, y, HOUSE_MIN)) houses.push({ i: houses.length, x: round(x), y: round(y), state: 0, t: 0 });
+        // Each stroke is a string of hamlets with small clearings between them; a dot is one hamlet.
+        const way = spline(px, HOUSE_GAP);
+        const build = (x, y) => { if (far(x, y, HOUSE_MIN)) addHouse({ i: houses.length, x: round(x), y: round(y), state: 0 }); };
+        if (way.length === 1) for (let k = 0; k < 9; k++) build(way[0][0] + (k && 21 * cos(k * PI / 4)), way[0][1] + (k && 21 * sin(k * PI / 4)));
+        else way.forEach(([x, y], k) => {
+          const p = way[max(0, k - 1)], n = way[min(way.length - 1, k + 1)], l = hypot(n[0] - p[0], n[1] - p[1]);
+          if (k % 9 === 8 && k < way.length - 2) return;
+          for (let j = 0; j < 5; j++) { const d = STREET * (2 * hash(k * 5 + j, houses.length) - 1); build(x - ((n[1] - p[1]) / l) * d, y + ((n[0] - p[0]) / l) * d); }
+        });
       }
       strokes.push(path);
     }
@@ -102,14 +117,14 @@ function makeCourse() {
   for (let i = 0; i < strokes.length; i++) {
     const a = i ? strokes[i - 1].at(-1) : [start.x, start.y], b = strokes[i][0];
     const back = i === LINES[0].strokes.length;
-    const way = spline(back ? [...a, ...RETURN.map((v) => v * UNIT), ...b] : [...a, ...b], back ? 80 : 60);
+    const way = spline(back ? [...a, ...RETURN.map((v) => v * UNIT), ...b] : [...a, ...b], back ? 52 : 34);
     links.push(way);
     way.forEach(([x, y], k) => {
       if (!k || k === way.length - 1) return;
       const n = way[k + 1], p = way[k - 1], l = hypot(n[0] - p[0], n[1] - p[1]), nx = -(n[1] - p[1]) / l, ny = (n[0] - p[0]) / l;
-      for (const side of back ? [-30, 30] : [0]) {
+      for (const side of back ? [-24, 24] : [0]) {
         const lx = round(x + nx * side), ly = round(y + ny * side);
-        if (far(lx, ly, 44)) lamps.push({ x: lx, y: ly, on: 0 });
+        if (far(lx, ly, 28)) lamps.push({ x: lx, y: ly, on: 0 });
       }
     });
   }
@@ -122,10 +137,11 @@ function makeCourse() {
 const RULES = {
   speed: 165, // target speed without boost, px/s
   boostSpeed: 215, // added at full boost
-  heart: 0.05, // boost given by one heart
+  heart: 0.006, // boost given by one heart; there are about ten houses every 100 px
   grace: 0.5, // seconds without a direction before the boost goes
   drain: 1.1, // boost lost per second after that
-  reach: 82, // distance at which Santa throws a gift
+  reach: 105, // Santa throws a gift to every house within this distance
+  fall: 0.5, // seconds for a gift to reach its house
 };
 const tierOf = (boost) => (boost >= 0.999 ? 5 : boost >= 0.75 ? 4 : boost >= 0.5 ? 3 : boost >= 0.28 ? 2 : boost >= 0.1 ? 1 : 0);
 
@@ -133,19 +149,13 @@ function newGame() {
   const course = makeCourse();
   return {
     course, x: course.start.x, y: course.start.y, vx: 0, vy: 0, a: 0, drift: 0,
-    boost: 0, idle: 0, combo: 0, best: 0, time: 0, moved: false, delivered: 0, last: -1,
+    boost: 0, idle: 0, combo: 0, best: 0, time: 0, moved: false, delivered: 0,
     gifts: [], hearts: [], events: [], throwT: 0, done: false,
   };
 }
 
-/** The house to show the player: the next one on the way, or the closest forgotten one once at the end. */
-function nextHouse(g) {
-  const hs = g.course.houses;
-  for (let i = g.last + 1; i < hs.length; i++) if (!hs[i].state) return hs[i];
-  let best = null, bd = Infinity;
-  for (const h of hs) if (!h.state) { const d = hypot(h.x - g.x, h.y - g.y); if (d < bd) { bd = d; best = h; } }
-  return best;
-}
+/** The house to show the player: the first one on the way without a gift. */
+const nextHouse = (g) => g.course.houses.find((h) => !h.state) || null;
 
 /** One step of the game. ix, iy: the direction held, each -1, 0 or 1. What happened goes to g.events. */
 function step(g, ix, iy, dt) {
@@ -177,27 +187,32 @@ function step(g, ix, iy, dt) {
   g.drift = speed > 30 ? angDiff(g.a, atan2(g.vy, g.vx)) : 0;
   g.throwT = max(0, g.throwT - dt);
 
+  let waiting = 0;
+  for (const p of g.gifts) if (p.t < 0) waiting++;
   for (const h of g.course.houses) {
-    h.t += dt;
     if (!h.state && hypot(h.x - g.x, h.y - g.y) < RULES.reach) {
-      h.state = 1; h.t = 0; g.last = h.i; g.throwT = 0.25;
-      g.gifts.push({ h, x: g.x, y: g.y, t: 0 });
-      g.events.push({ e: 'throw', h });
+      h.state = 1;
+      waiting++;
+      g.gifts.push({ h, x: g.x, y: g.y, t: -min(0.5, waiting * 0.025) / RULES.fall }); // one after the other
     }
   }
   for (const l of g.course.lamps) if (!l.on && hypot(l.x - g.x, l.y - g.y) < 70) { l.on = 1; g.events.push({ e: 'lamp', l }); }
   g.gifts = g.gifts.filter((p) => {
-    p.t += dt / 0.38;
+    const before = p.t;
+    p.t += dt / RULES.fall;
+    if (p.t < 0) return true;
+    if (before <= 0) { p.x = g.x; p.y = g.y; g.throwT = 0.2; g.events.push({ e: 'throw', h: p.h }); }
     if (p.t < 1) return true;
-    p.h.state = 2; p.h.t = 0; g.delivered++;
-    g.hearts.push({ x: p.h.x, y: p.h.y - 12, t: 0 });
+    p.h.state = 2; g.delivered++;
+    g.hearts.push({ x: p.h.x, y: p.h.y, t: 0, far: 1 });
     g.events.push({ e: 'land', h: p.h });
     return false;
   });
   g.hearts = g.hearts.filter((p) => {
     p.t += dt;
-    if (p.t < 0.22) { p.y -= 110 * dt; return true; }
+    if (p.t < 0.22) { p.y -= 60 * dt; return true; }
     const dx = g.x - p.x, dy = g.y - p.y, d = hypot(dx, dy), v = (speed + 160 + 900 * (p.t - 0.22)) * dt;
+    p.far = min(1, d / RULES.reach);
     if (d > v + 8) { p.x += (dx / d) * v; p.y += (dy / d) * v; return true; }
     const before = tierOf(g.boost);
     g.boost = min(1, g.boost + RULES.heart);
@@ -341,9 +356,9 @@ const PENTA = [0, 2, 4, 7, 9];
 const sfx = {
   now: () => snd.ac.currentTime,
   start() { const t = this.now(); [60, 64, 67, 72, 76, 79, 84].forEach((m, i) => tone('p25', hz(m), t + i * 0.05, 0.12, 0.2)); noise(t + 0.35, 0.7, 0.3, 400, { type: 'bandpass', to: 5000 }); },
-  throw() { const t = this.now(); tone('p50', 420, t, 0.1, 0.09, { to: 1100 }); },
-  land(g) { const t = this.now(), n = min(g.combo, 24), m = 72 + snd.key + PENTA[n % 5] + 12 * floor(n / 10); tone('p25', hz(m), t, 0.07, 0.14); tone('p25', hz(m + 7), t + 0.05, 0.12, 0.14); noise(t, 0.05, 0.2, 900, { type: 'lowpass' }); },
-  heart() { const t = this.now(); tone('p12', 520, t, 0.13, 0.16, { to: 1560 }); tone('triangle', 190, t, 0.09, 0.4, { to: 60 }); },
+  throw() { const t = this.now(); tone('p50', 420, t, 0.08, 0.04, { to: 1100 }); },
+  land(g) { const t = this.now(), n = floor(g.combo / 6) % 15, m = 72 + snd.key + PENTA[n % 5] + 12 * floor(n / 10); tone('p25', hz(m), t, 0.07, 0.09); tone('p25', hz(m + 7), t + 0.04, 0.1, 0.09); },
+  heart() { const t = this.now(); tone('p12', 620, t, 0.09, 0.06, { to: 1560 }); },
   tier(g, e) { const t = this.now(); [0, 4, 7, 12, 16, 19].forEach((m, i) => tone('p25', hz(60 + snd.key + e.tier * 2 + m), t + i * 0.035, 0.12, 0.17)); noise(t, 0.5, 0.35, 500, { type: 'bandpass', to: 6000 }); tone('sine', 120, t, 0.35, 0.6, { to: 34 }); },
   lost() { const t = this.now(); tone('p50', 600, t, 0.4, 0.13, { to: 90 }); },
   lamp() { tone('triangle', hz(84 + PENTA[floor(rnd(5))]), this.now(), 0.14, 0.12); },
@@ -352,7 +367,13 @@ const sfx = {
   shoot() { tone('p12', 300, this.now(), 0.35, 0.05, { to: 1500 }); },
   boom(v = 1) { const t = this.now(); noise(t, 0.6, 0.42 * v, 1500, { type: 'lowpass', to: 90 }); tone('sine', 110, t, 0.3, 0.5 * v, { to: 30 }); for (let i = 0; i < 7; i++) noise(t + rnd(0.7, 0.2), 0.03, 0.09 * v, 5000); },
 };
-const play = (name, ...a) => { if (snd.ac && snd.ac.state === 'running') sfx[name](...a); };
+const lastPlayed = {};
+/** Gifts and hearts come by dozens: an effect never plays again within 80 ms. */
+const play = (name, ...a) => {
+  if (!snd.ac || snd.ac.state !== 'running' || snd.ac.currentTime - (lastPlayed[name] ?? -1) < 0.08) return;
+  lastPlayed[name] = snd.ac.currentTime;
+  sfx[name](...a);
+};
 
 // ───────────────────────────── 4. Sprites ─────────────────────────────
 
@@ -404,6 +425,14 @@ function scale2x(b) {
     out.push(r0, r1);
   }
   return out;
+}
+/** Numbers change all the time: drawn digit by digit, so that every sprite is made only once. Returns the width. */
+function digits(str, x, y, o = {}, right = false) {
+  const gap = (o.size || 1), all = [...str].map((c) => text(c, o)), step = (img) => img.width - 2 - (gap > 2 ? 2 : 0) + gap - ceil(10 * gap * (o.skew || 0)) - (o.depth || 0);
+  const w = all.reduce((n, img) => n + step(img), 0);
+  let at = right ? x - w - (o.depth || 0) - 2 : x;
+  for (const img of all) { ctx.drawImage(img, at, y); at += step(img); }
+  return w;
 }
 /** o: size (1, 2 or 4), cols (top to bottom bands), depth (3D extrusion), skew. */
 function text(str, o = {}) {
@@ -551,7 +580,7 @@ function reindeerModel(phase, standing) {
   ];
 }
 
-const ANGLES = 32, TILT = 0.92;
+const GHOST = '#ff8a3a', ANGLES = 32, TILT = 0.92;
 const turn = (a) => ((round((a / TAU) * ANGLES) % ANGLES) + ANGLES) % ANGLES;
 const sleighSprite = (a, up, tint) => memo('s' + [turn(a), up, tint], () => render3d(flyingModel(up), 60, 56, 30, 36, 1, (turn(a) / ANGLES) * TAU, TILT, tint));
 const deerSprite = (a, f, tint) => memo('d' + [turn(a), f, tint], () => render3d(reindeerModel(f / 4), 42, 40, 21, 26, 0.9, (turn(a) / ANGLES) * TAU, TILT, tint));
@@ -615,11 +644,11 @@ function houseSprite(i, awake, f) {
   }));
 }
 
-const treeSprite = (n) => memo('tree' + n, () => {
-  const h = [38, 48, 30][n], w = [28, 34, 22][n];
+const treeSprite = (n) => memo('tree' + n, () => { // 0-2: beside the title's village; 3-5: seen from the sleigh
+  const h = [38, 48, 30, 17, 21, 13][n], w = [28, 34, 22, 13, 15, 11][n];
   return sprite(w, h + 3, (x) => {
     const r = (c, a, b, ww, hh = 1) => { x.fillStyle = c; x.fillRect(round(a), b, round(ww), hh); }, m = w / 2;
-    r('#2f4c9099', m - w * 0.42, h - 3, w * 0.84, 5); r(INK, m - 3, h - 7, 6, 7); r('#7d4434', m - 2, h - 7, 4, 6);
+    r('#2f4c9099', m - w * 0.42, h - 3, w * 0.84, 5); if (n < 3) { r(INK, m - 3, h - 7, 6, 7); r('#7d4434', m - 2, h - 7, 4, 6); } else r(INK, m - 1, h - 3, 2, 3);
     for (let k = 2; k >= 0; k--) {
       const y0 = 1 + k * h * 0.23, y1 = h * (0.4 + k * 0.235), full = w * (0.27 + k * 0.105);
       for (let y = floor(y0); y < y1; y++) {
@@ -633,18 +662,29 @@ const treeSprite = (n) => memo('tree' + n, () => {
     }
   });
 });
-const snowmanSprite = () => memo('snowman', () => render3d([Sp(0, 0, 6, 7, 'white'), Sp(0, 0, 16, 5.4, 'white'), El(0, 0, 12, 4.8, 4.8, 1.6, 'red'), El(0, 0, 20.4, 5.4, 5.4, 0.8, 'dark'), ...chain([0, 0, 21], [0, 0, 25], 3.5, 3.5, 4, 'dark'), Sp(5, 2, 17.5, 0.9, 'dark'), Sp(5, -2, 17.5, 0.9, 'dark'), ...chain([5, 0, 16], [9, 0, 15.6], 1.1, 0.5, 4, 'nose'), Sp(6.8, 0, 8, 0.8, 'dark'), Sp(6.8, 0, 5, 0.8, 'dark')], 24, 34, 12, 27, 1, PI / 2 - 0.4, 0.6));
-const bushSprite = () => memo('bush', () => render3d([Sp(-5, 0, 3, 4.5, 'green'), Sp(4, 1, 3, 5, 'green'), Sp(0, -2, 5, 5, 'green'), El(0, -3, 8.5, 6, 4, 2.4, 'white'), Sp(-4, 4, 4, 1, 'nose'), Sp(3, 6, 4, 1, 'nose'), Sp(6, 4, 6, 1, 'nose')], 24, 20, 12, 13, 1, 0, 0.8));
-const pondSprite = () => memo('pond', () => sprite(76, 44, (x) => {
-  const oval = (c, k, dy = 0) => { x.fillStyle = c; for (let y = 0; y < 44; y++) { const t = (y + 0.5 - 22 - dy) / (20 * k); if (abs(t) < 1) { const h = round(36 * k * sqrt(1 - t * t) + 1.5 * sin(y * 0.6)); x.fillRect(38 - h, y, h * 2, 1); } } };
-  oval('#4a6fb8', 1); oval('#dcebff', 0.95, 1); oval('#5fc0ea', 0.88, 1); oval('#8fe0ff', 0.72, 0);
-  x.fillStyle = '#e8fbff'; for (const [a, b, l] of [[26, 14, 9], [40, 20, 14], [24, 27, 7]]) for (let i = 0; i < l; i++) x.fillRect(a + i, b - (i >> 1), 2, 1);
+const pondSprite = () => memo('pond', () => sprite(44, 24, (x) => {
+  for (const [c, k] of [['#35528f', 1], ['#a8c4ee', 0.94], ['#4a9cd0', 0.84]]) { x.fillStyle = c; for (let y = 0; y < 24; y++) { const t = (y - 11.5) / (12 * k); if (abs(t) < 1) { const h = round(21 * k * sqrt(1 - t * t)); x.fillRect(22 - h, y, h * 2, 1); } } }
+  x.fillStyle = '#c8f0ff'; x.fillRect(14, 8, 8, 1); x.fillRect(20, 13, 10, 1);
 }));
-const lampSprite = (on) => memo('lamp' + on, () => sprite(14, 30, (x) => {
+// Seen from high above: a house is a snowy roof and two windows, dark until its gift comes.
+const miniHouse = (i, lit) => { const n = i % 6; return memo('m' + n + lit, () => sprite(15, 17, (x) => {
+  const r = (c, a, b, w, h) => { x.fillStyle = c; x.fillRect(a, b, w, h); }, R = ROOFS[n];
+  r('#1c2c6066', 2, 15, 13, 2);
+  r(INK, 1, 8, 13, 8); r(lit ? WALLS[n % 5][1] : '#5a6796', 2, 8, 11, 7);
+  if (lit) r(WALLS[n % 5][0], 2, 13, 11, 2);
+  r(INK, 10, 0, 4, 6); r(lit ? '#b86a62' : '#4a4a74', 11, 1, 2, 4); r('#fff', 11, 0, 2, 1);
+  for (let y = 1; y < 9; y++) { const h = min(7, 3 + y * 0.62) | 0; r(INK, 7 - h, y, h * 2 + 1, 1); if (y > 1) r(y < 6 ? (lit ? '#ffffff' : '#c6d8f8') : lit ? R[1] : '#46558c', 8 - h, y, h * 2 - 1, 1); }
+  r(lit ? '#ffffff' : '#c6d8f8', 1, 8, 13, 1);
+  for (const a of [3, 9]) { r(INK, a - 0, 10, 3, 4); r(lit ? '#ffe25a' : '#26305e', a, 10, 3, 3); if (lit) r('#fffbe0', a + 1, 10, 1, 2); }
+  r(lit ? '#ff6a5e' : '#38406e', 7, 11, 1, 4);
+})); };
+const lampSprite = (on) => memo('lamp' + on, () => sprite(7, 13, (x) => {
   const r = (c, a, b, w, h) => { x.fillStyle = c; x.fillRect(a, b, w, h); };
-  r('#3a569c99', 2, 26, 10, 3); r(INK, 5, 9, 4, 18);
-  for (let y = 10; y < 26; y++) r(floor((y + 1) / 3) % 2 ? '#fff' : '#f0384e', 6, y, 2, 1);
-  r('#fff', 4, 26, 6, 2); r(INK, 2, 1, 10, 10); r(on ? '#ffe25a' : '#ffb84a', 3, 3, 8, 7); r(on ? '#fffbe0' : '#ffd890', 5, 4, 4, 4); r('#fff', 2, 0, 10, 2);
+  r(INK, 2, 4, 3, 9); r('#fff', 3, 6, 1, 2); r('#f0384e', 3, 8, 1, 2); r('#fff', 3, 10, 1, 2);
+  r(INK, 0, 0, 7, 6); r(on ? '#d8fbff' : '#5ab8e8', 1, 1, 5, 4); r('#fff', 2, 1, 2, 2);
+}));
+const cloudSprite = (n) => memo('cloud' + n, () => sprite(150, 60, (x) => {
+  for (const [c, dy] of [['#a8c0ee', 4], ['#ffffff', 0]]) for (let k = 0; k < 7; k++) { const r = round(18 + 24 * hash(k, n)); x.drawImage(disc(r, c), round(14 + k * 15 + 6 * hash(n, k)), round(34 - r / 2 + dy)); }
 }));
 
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -656,7 +696,7 @@ function noise2(x, y, period, seed) {
   return lerp(lerp(h(ix, iy), h(ix + 1, iy), fx), lerp(h(ix, iy + 1), h(ix + 1, iy + 1), fx), fy);
 }
 const CHUNK = 256;
-const GROUND = ['#5f86cc', '#6b93d6', '#789fe0', '#86ade8'].map(rgb);
+const GROUND = ['#3f5fa4', '#4769b0', '#5074bb', '#5b80c6'].map(rgb);
 const groundTile = () => memo('ground', () => sprite(CHUNK, CHUNK, (x) => {
   const img = x.createImageData(CHUNK, CHUNK);
   for (let j = 0; j < CHUNK; j++) for (let i = 0; i < CHUNK; i++) {
@@ -664,49 +704,68 @@ const groundTile = () => memo('ground', () => sprite(CHUNK, CHUNK, (x) => {
     img.data.set(GROUND[clamp(floor((v - 0.22) * 6.4 + dith(i, j) * 0.8), 0, 3)], (j * CHUNK + i) * 4); img.data[(j * CHUNK + i) * 4 + 3] = 255;
   }
   x.putImageData(img, 0, 0);
-  for (let k = 0; k < 70; k++) { x.fillStyle = k % 3 ? '#b4d0fa' : '#ffffff'; x.fillRect(floor(hash(k, 1) * 256), floor(hash(k, 2) * 256), 1, 1); }
+  for (let k = 0; k < 70; k++) { x.fillStyle = k % 3 ? '#86a6dc' : '#c8dcff'; x.fillRect(floor(hash(k, 1) * 256), floor(hash(k, 2) * 256), 1, 1); }
 }));
 
-/** The countryside, drawn once in squares of 256 px: snow, tracks between the houses, trees. */
+/** The countryside, painted in squares of 256 px: snow, streets, trees, lamps, houses. A frame only copies a few
+ *  squares; a house that lights up is painted again over its square. */
 function makeScenery(course) {
-  const chunks = new Map(), track = [...course.strokes.flat(), ...course.links.flat()], decor = new Map();
-  const cell = 44;
+  const chunks = new Map(), decor = new Map(), cell = 25, busy = new Set();
+  for (const [x, y] of [...course.strokes.flatMap((p) => p.filter((_, i) => i % 3 === 0)), ...course.links.flat()]) { const a = floor(x / 16), b = floor(y / 16); for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) busy.add((a + i) * 65536 + b + j); }
+  const free = (x, y) => !busy.has(floor(x / 16) * 65536 + floor(y / 16));
   const decorAt = (cx, cy) => {
-    const key = cx + ',' + cy;
+    const key = cx * 65536 + cy;
     if (!decor.has(key)) {
-      const x = floor((cx + 0.15 + 0.7 * hash(cx, cy + 900)) * cell), y = floor((cy + 0.15 + 0.7 * hash(cx + 900, cy)) * cell), p = hash(cx + 77, cy + 31);
-      const forest = noise2(x / 260, y / 260, 4096, 7) + 0.25 * noise2(x / 70, y / 70, 4096, 8), wood = p < (forest > 0.68 ? 0.85 : 0.2);
-      let s = null, clear = 60;
-      if (wood) s = treeSprite(floor(hash(cx, cy) * 3));
-      else if (p > 0.985) { s = pondSprite(); clear = 85; } else if (p > 0.955) s = snowmanSprite(); else if (p > 0.89) s = bushSprite();
-      if (s) for (const [tx, ty] of track) if (abs(tx - x) < clear && hypot(tx - x, ty - y) < clear) { s = null; break; }
+      const x = floor((cx + 0.1 + 0.8 * hash(cx, cy + 900)) * cell), y = floor((cy + 0.1 + 0.8 * hash(cx + 900, cy)) * cell), p = hash(cx + 77, cy + 31);
+      const forest = noise2(x / 170, y / 170, 4096, 7) + 0.25 * noise2(x / 50, y / 50, 4096, 8);
+      const s = !free(x, y) ? null : p < (forest > 0.66 ? 0.9 : 0.12) ? treeSprite(3 + floor(hash(cx, cy) * 3)) : p > 0.992 && free(x - 22, y) && free(x + 22, y) ? pondSprite() : null;
       decor.set(key, s && { s, x: x - (s.width >> 1), y: y - s.height, base: y });
     }
     return decor.get(key);
   };
+  const paintLamp = (x, l, X, Y) => { x.drawImage(glow(l.on ? 17 : 11, '#7ad8ff'), l.x - X - (l.on ? 17 : 11), l.y - Y - 10 - (l.on ? 17 : 11)); x.drawImage(lampSprite(l.on), l.x - X - 3, l.y - Y - 13); };
+  const paintHouse = (x, h, X, Y) => {
+    const lit = h.state === 2;
+    if (lit) x.drawImage(glow(20, '#ffa83a'), h.x - X - 20, h.y - Y - 18);
+    x.drawImage(miniHouse(h.i, lit), h.x - X - 7, h.y - Y - 9);
+  };
+  const near = (o, X, Y, m) => o.x > X - m && o.y > Y - m && o.x < X + CHUNK + m && o.y < Y + CHUNK + m;
   const draw = (gx, gy) => sprite(CHUNK, CHUNK, (x) => {
     const X = gx * CHUNK, Y = gy * CHUNK;
     x.drawImage(groundTile(), 0, 0);
-    for (const [r, color] of [[17, '#5c82c6'], [13, '#9fc0f2'], [7, '#b2cef8']]) for (const path of course.strokes) for (let i = 0; i < path.length; i += 2) {
-      const d = r + floor(hash(i, r) * 3), px = round(path[i][0] - X - d / 2), py = round(path[i][1] - Y + 6 - d / 2 + (r > 16 ? 1 : 0));
-      if (px > -20 && py > -20 && px < CHUNK && py < CHUNK) x.drawImage(disc(d, color), px, py);
+    for (const [r, color] of [[19, '#4a6cb2'], [14, '#7f9fdb'], [8, '#93b1e8']]) for (const path of course.strokes) for (let i = 0; i < path.length; i++) {
+      if (path[i][0] < X - 20 || path[i][0] > X + CHUNK + 20 || path[i][1] < Y - 20 || path[i][1] > Y + CHUNK + 20) continue;
+      const d = r + floor(hash(i, r) * 3);
+      x.drawImage(disc(d, color), round(path[i][0] - X - d / 2), round(path[i][1] - Y - d / 2));
     }
     const list = [];
-    for (let cy = floor(Y / cell) - 1; cy * cell < Y + CHUNK + 60; cy++) for (let cx = floor(X / cell) - 2; cx * cell < X + CHUNK + 50; cx++) { const d = decorAt(cx, cy); if (d) list.push(d); }
+    for (let cy = floor(Y / cell) - 1; cy * cell < Y + CHUNK + 26; cy++) for (let cx = floor(X / cell) - 1; cx * cell < X + CHUNK + 26; cx++) { const d = decorAt(cx, cy); if (d) list.push(d); }
     list.sort((a, b) => a.base - b.base).forEach((d) => x.drawImage(d.s, d.x - X, d.y - Y));
+    for (const l of course.lamps) if (near(l, X, Y, 30)) paintLamp(x, l, X, Y);
+    course.houses.filter((h) => near(h, X, Y, 24)).sort((a, b) => a.y - b.y).forEach((h) => paintHouse(x, h, X, Y));
   });
-  return { get(gx, gy) { const k = gx + ',' + gy; let c = chunks.get(k); if (!c) chunks.set(k, (c = draw(gx, gy))); return c; }, has: (gx, gy) => chunks.has(gx + ',' + gy) };
+  const again = (o, paint) => {
+    for (let gy = floor((o.y - 28) / CHUNK); gy * CHUNK < o.y + 28; gy++) for (let gx = floor((o.x - 24) / CHUNK); gx * CHUNK < o.x + 24; gx++) {
+      const c = chunks.get(gx + ',' + gy);
+      if (c) paint(c.getContext('2d'), o, gx * CHUNK, gy * CHUNK);
+    }
+  };
+  return {
+    get(gx, gy) { const k = gx + ',' + gy; let c = chunks.get(k); if (!c) chunks.set(k, (c = draw(gx, gy))); return c; },
+    light: (h) => again(h, paintHouse), lamp: (l) => again(l, paintLamp),
+  };
 }
 
 // ───────────────────────────── 5. Effects ─────────────────────────────
 
 let W = 0, H = 0, ctx = null, canvas = null, clock = 0;
+let quality = 1; // share of the particles drawn; lowered on machines that cannot keep 60 frames per second
 const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const SNOW = 0, SPARK = 1, FLAME = 2, BIT = 3;
 const FLAMES = [['#ffffff', '#fff2a0', '#ffcb3a', '#ff7a2e', '#e8204e', '#7a1a5e'], ['#ffffff', '#c8f8ff', '#6ad8ff', '#5a8cff', '#8a48ff', '#4a1a8e']];
 let parts = [];
-function emit(kind, x, y, vx, vy, life, size, color) { if (parts.length < 1100) parts.push({ kind, x, y, vx, vy, life, max: life, size, color }); }
+function emit(kind, x, y, vx, vy, life, size, color) { if (parts.length < 900 * quality) parts.push({ kind, x, y, vx, vy, life, max: life, size, color }); }
 function moveParts(dt) {
   let n = 0;
   for (const p of parts) {
@@ -742,7 +801,7 @@ function drawParts(kinds, cam) {
 const FLAKES = Array.from({ length: 90 }, (_, i) => ({ x: hash(i, 1), y: hash(i, 2), d: 1 + (i % 3) }));
 function drawFlakes(cx, cy, n = FLAKES.length) {
   ctx.fillStyle = '#ffffff';
-  for (const f of FLAKES.slice(0, n)) {
+  for (const f of FLAKES.slice(0, n * quality)) {
     const w = W + 8, h = H + 8, x = f.x * w * 7 - cx * (0.5 + f.d * 0.35) + sin(clock + f.x * 40) * 6 + clock * 8, y = f.y * h * 7 - cy * (0.5 + f.d * 0.35) + clock * 22 * f.d;
     const s = f.d > 2 ? 2 : 1;
     ctx.fillRect(floor(((x % w) + w) % w) - 4, floor(((y % h) + h) % h) - 4, s, s);
@@ -765,7 +824,7 @@ function iris(x, y, r) {
 
 const sx = (x, cam) => round((x - cam.x) * cam.z + W / 2);
 const sy = (y, cam) => round((y - cam.y) * cam.z + H / 2);
-const ALT = 18; // how high the sleigh flies, px
+const SHADE = { x: 26, y: 62 }; // where the sleigh's shadow falls: far away, it flies high
 
 const input = { x: 0, y: 0, touch: null, isTouch: false };
 let scene = null;
@@ -858,6 +917,9 @@ const titleScene = {
 const TIER_TEXT = ['', 'BIEN !', 'SUPER !!', 'EN FEU !!!', 'LÉGENDAIRE !!!', 'HO ! HO ! HO !'];
 const TIER_COLS = [ICE, ICE, GOLD, FIRE, ['#fff', '#ffd0f8', '#ff8af0', '#b45cff'], GOLD];
 
+const comboStyle = (tier) => ({ size: 4, cols: TIER_COLS[tier], depth: 2, skew: 0.18 });
+const bigWord = (str, cols) => { const s = W > 300 ? 4 : 2; return text(str, { size: textBits(str)[0].length * s + 20 > W ? 2 : s, cols, depth: 3, skew: 0.18 }); };
+
 /** Sleigh and reindeer: each link follows the one ahead, so that the team bends in the turns. */
 function newRig(a = 0) { return { a1: a, a2: a, a3: a }; }
 function moveRig(r, a, dt) { r.a3 = a; r.a2 += angDiff(r.a3, r.a2) * (1 - exp(-dt * 13)); r.a1 += angDiff(r.a2, r.a1) * (1 - exp(-dt * 9)); }
@@ -880,39 +942,30 @@ function drawRig(r, x, y, o = {}) {
   }
 }
 
-function drawWorld(g, scenery, cam, target) {
-  const smooth = cam.z < 0.99;
-  ctx.imageSmoothingEnabled = smooth;
+function drawWorld(scenery, cam) {
+  ctx.imageSmoothingEnabled = cam.z < 0.99;
   const x0 = floor((cam.x - W / 2 / cam.z - 1) / CHUNK), x1 = floor((cam.x + W / 2 / cam.z + 1) / CHUNK), y0 = floor((cam.y - H / 2 / cam.z - 1) / CHUNK), y1 = floor((cam.y + H / 2 / cam.z + 1) / CHUNK);
   for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) { const a = sx(i * CHUNK, cam), b = sy(j * CHUNK, cam); ctx.drawImage(scenery.get(i, j), a, b, sx((i + 1) * CHUNK, cam) - a, sy((j + 1) * CHUNK, cam) - b); }
-  const seen = (o, m) => { const x = sx(o.x, cam), y = sy(o.y, cam); return x > -m && y > -m && x < W + m && y < H + m; };
-  for (const l of g.course.lamps) if (seen(l, 40)) {
-    put(lampSprite(l.on), sx(l.x, cam), sy(l.y, cam), 0.5, 1, cam.z);
-    if (!smooth) add(glow(l.on ? 24 : 15, '#ffc04a'), sx(l.x, cam), sy(l.y, cam) - 24, l.on ? 1 : 0.6, 'source-over');
-  }
-  if (target && seen(target, 60)) { // pulsing ring under the next house
-    const x = sx(target.x, cam), y = sy(target.y, cam) + 12;
-    for (const o of [0, 0.5]) { const t = (clock * 1.3 + o) % 1; ctx.globalAlpha = 1 - t; ctx.strokeStyle = '#ffe25a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x, y, 24 + t * 20, 14 + t * 13, 0, 0, TAU); ctx.stroke(); }
-    ctx.globalAlpha = 1;
-  }
-  for (const h of g.byY) {
-    if (!seen(h, 60)) continue;
-    const x = sx(h.x, cam), y = sy(h.y + 24, cam), awake = h.state === 2, z = cam.z;
-    if (awake && !smooth) add(glow(44, '#ffb84a'), x, y - 18, 0.75, 'source-over');
-    // Squash and stretch when the gift lands.
-    const k = awake && h.t < 0.5 ? sin(h.t * 25) * exp(-h.t * 7) * 0.32 : 0;
-    const img = houseSprite(h.i, awake, floor(clock * 4 + h.i) % 4), w = round(HW * z * (1 + k)), hh = round(HH * z * (1 - k));
-    ctx.drawImage(img, x - (w >> 1), y - hh + round(4 * z), w, hh);
-    if (awake && !smooth) put(giftSprite(h.i % 5), x + (h.i % 2 ? -6 : 5), y - hh + 15, 0.5, 1);
-  }
   ctx.imageSmoothingEnabled = false;
+}
+/** A game and its countryside, made ahead while the title or the finale is shown. */
+let prepared = null;
+function prepareGame() {
+  if (prepared) return;
+  const g = newGame(), scenery = makeScenery(g.course);
+  prepared = { g, scenery };
+  const todo = [];
+  for (let j = floor((g.y - H / 2 - 60) / CHUNK); j * CHUNK < g.y + H / 2 + 60; j++) for (let i = floor((g.x - W / 2) / CHUNK); i * CHUNK < g.x + W; i++) todo.push([i, j]);
+  const next = () => { if (todo.length) { scenery.get(...todo.pop()); setTimeout(next, 30); } };
+  setTimeout(next, 30);
 }
 
 const gameScene = {
   enter() {
-    const g = (this.g = newGame());
-    g.byY = [...g.course.houses].sort((a, b) => a.y - b.y);
-    this.scenery = makeScenery(g.course);
+    prepareGame();
+    const g = (this.g = prepared.g);
+    this.scenery = prepared.scenery; prepared = null;
+    this.lit = []; this.aim = null;
     this.rig = newRig(); this.cam = { x: g.x + 60, y: g.y, z: 1 }; this.off = { x: 60, y: 0 };
     this.t = 0; this.shake = 0; this.flash = 0; this.pop = 0; this.words = []; this.ghosts = []; this.ghostT = 0; this.run = 0; this.lastDrift = 0; this.lines = [];
     snd.boost = 0; parts = [];
@@ -935,9 +988,14 @@ const gameScene = {
     const reach = min(W, H) * 0.24, k = 1 - exp(-dt * 2.6), m = clamp(speed / 330);
     this.off.x += (((g.vx / (speed || 1)) * m * reach * (W > H ? 1.5 : 1)) - this.off.x) * k;
     this.off.y += (((g.vy / (speed || 1)) * m * reach * (W > H ? 1 : 1.5)) - this.off.y) * k;
-    this.cam.x = g.x + this.off.x; this.cam.y = g.y - ALT / 2 + this.off.y + (H - freeHeight()) / 2; // centred above the touch arrows
+    this.cam.x = g.x + this.off.x; this.cam.y = g.y + this.off.y + (H - freeHeight()) / 2; // centred above the touch arrows
     this.shake = max(0, this.shake - dt * 14); this.flash = max(0, this.flash - dt * 4); this.pop = max(0, this.pop - dt * 5);
     this.trail(dt, speed, tier);
+    for (const h of this.lit) h.t += dt * 2.5;
+    this.lit = this.lit.filter((h) => h.t < 1);
+    // The arrow glides from house to house.
+    const next = nextHouse(g), ka = 1 - exp(-dt * 9);
+    if (next) { if (!this.aim) this.aim = { x: next.x, y: next.y }; this.aim.x += (next.x - this.aim.x) * ka; this.aim.y += (next.y - this.aim.y) * ka; } else this.aim = null;
     moveParts(dt);
     for (const w of this.words) w.t += dt;
     this.words = this.words.filter((w) => w.t < 1.3);
@@ -953,8 +1011,8 @@ const gameScene = {
     if (this.queue.length && floor(this.t * 20) !== floor((this.t - dt) * 20)) this.scenery.get(...this.queue.pop());
   },
   trail(dt, speed, tier) {
-    const { g, rig } = this, y = g.y - ALT + 4, bx = cos(rig.a1), by = sin(rig.a1) * 0.85, skid = min(1, abs(g.drift) * 1.2);
-    const many = (rate, f) => { for (let n = rate * dt; n > rnd(); n--) f(); };
+    const { g, rig } = this, y = g.y + 4, bx = cos(rig.a1), by = sin(rig.a1) * 0.85, skid = min(1, abs(g.drift) * 1.2);
+    const many = (rate, f) => { for (let n = rate * dt * quality; n > rnd(); n--) f(); };
     const at = (d, s) => [g.x - bx * d - by * s, y - by * d + bx * s * 0.8];
     if (speed > 25) many(36 + speed * 0.3 + skid * 90 + tier * 8, () => { const [px, py] = at(rnd(16, 8), rnd(10, -10)); emit(SNOW, px, py, g.vx * (0.12 + skid * 0.3) + rnd(16, -16), g.vy * (0.12 + skid * 0.3) + rnd(16, -16), rnd(2.1, 1), rnd(8 + tier * 0.7, 4)); });
     if (tier >= 2) many(16 + tier * 14, () => { const [px, py] = at(rnd(16, -40), rnd() < 0.5 ? 9 : -9); emit(SPARK, px, py, -g.vx * 0.2 + rnd(90, -90), -g.vy * 0.2 + rnd(90, -90), rnd(0.7, 0.25), rnd() < 0.3 ? 3 : 2, tier === 5 ? `hsl(${rnd(360)},100%,70%)` : '#ffe25a'); });
@@ -965,43 +1023,64 @@ const gameScene = {
     const { g } = this;
     if (sfx[e.e]) play(e.e, g, e);
     if (e.e === 'land') {
-      for (let i = 0; i < 9; i++) emit(SNOW, e.h.x + rnd(16, -16), e.h.y - 12, rnd(70, -70), rnd(10, -60), rnd(0.7, 0.3), 5);
-      for (let i = 0; i < 7; i++) emit(BIT, e.h.x, e.h.y - 14, rnd(90, -90), rnd(-40, -120), rnd(0.8, 0.4), 2, ['#ff3b5c', '#ffe25a', '#5cff8a', '#5cc8ff'][i % 4]);
-    } else if (e.e === 'heart') {
-      this.pop = 1; this.shake = max(this.shake, 1.5);
-      for (let i = 0; i < 10; i++) { const a = rnd(TAU); emit(i % 2 ? BIT : SPARK, g.x, g.y - ALT, g.vx * 0.8 + cos(a) * rnd(150, 60), g.vy * 0.8 + sin(a) * rnd(150, 60), rnd(0.45, 0.2), 2, i % 2 ? '#ff4f70' : '#ffd0d8'); }
+      this.scenery.light(e.h); this.lit.push({ x: e.h.x, y: e.h.y, i: e.h.i, t: 0 });
+      for (let i = 0; i < 3; i++) emit(BIT, e.h.x, e.h.y - 5, rnd(50, -50), rnd(-20, -70), rnd(0.5, 0.25), 1, ['#ffe25a', '#ffffff', '#ff9a5a'][i]);
+    } else if (e.e === 'lamp') this.scenery.lamp(e.l);
+    else if (e.e === 'heart') {
+      this.pop = min(1, this.pop + 0.35);
+      for (let i = 0; i < 2; i++) { const a = rnd(TAU); emit(i % 2 ? BIT : SPARK, g.x, g.y, g.vx * 0.8 + cos(a) * rnd(150, 60), g.vy * 0.8 + sin(a) * rnd(150, 60), rnd(0.4, 0.2), 2, i % 2 ? '#ff4f70' : '#ffd0d8'); }
     } else if (e.e === 'tier') {
       this.shake = 5; this.flash = 1; this.say(TIER_TEXT[e.tier], TIER_COLS[e.tier]);
-      for (let i = 0; i < 36; i++) { const a = (i / 36) * TAU; emit(i % 3 ? SPARK : FLAME, g.x, g.y - ALT, g.vx + cos(a) * 230, g.vy + sin(a) * 200, rnd(0.6, 0.35), i % 3 ? 3 : 10, i % 3 ? '#fff2a0' : 0); }
-    } else if (e.e === 'lost') { if (e.combo > 4) this.say('BOOST PERDU...', ICE); } else if (e.e === 'done') setScene(finaleScene, this);
+      for (let i = 0; i < 36; i++) { const a = (i / 36) * TAU; emit(i % 3 ? SPARK : FLAME, g.x, g.y, g.vx + cos(a) * 230, g.vy + sin(a) * 200, rnd(0.6, 0.35), i % 3 ? 3 : 10, i % 3 ? '#fff2a0' : 0); }
+    } else if (e.e === 'lost') { if (e.combo > 40) this.say('BOOST PERDU...', ICE); } else if (e.e === 'done') setScene(finaleScene, this);
   },
   draw() {
     const { g } = this, tier = tierOf(g.boost), q = calm ? 0 : this.shake;
-    const cam = { x: this.cam.x + round(rnd(q, -q)), y: this.cam.y + round(rnd(q, -q)), z: 1 }, target = g.done ? null : nextHouse(g);
-    drawWorld(g, this.scenery, cam, target);
-    const x = sx(g.x, cam), y = sy(g.y, cam) - ALT + round(sin(this.t * 4) * 1.5);
-    ctx.globalAlpha = 0.28; // shadow on the snow
-    for (const p of rigParts(this.rig, x, y + ALT + 8)) { const r = p.deer ? 7 : 14; ctx.fillStyle = '#0f1a4a'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.62, 0, 0, TAU); ctx.fill(); }
+    const cam = { x: this.cam.x + round(rnd(q, -q)), y: this.cam.y + round(rnd(q, -q)), z: 1 };
+    drawWorld(this.scenery, cam);
+    this.below(cam);
+    const x = sx(g.x, cam), y = sy(g.y, cam) + round(sin(this.t * 4) * 1.5);
+    ctx.globalAlpha = 0.3; // shadow on the snow
+    for (const p of rigParts(this.rig, x + SHADE.x, y + SHADE.y, 0.6)) { const r = p.deer ? 4 : 8; ctx.fillStyle = '#0f1a4a'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.62, 0, 0, TAU); ctx.fill(); }
     ctx.globalAlpha = 1;
+    this.clouds(cam);
     drawParts([SNOW], cam);
-    if (tier >= 4) for (const s of this.ghosts) { ctx.globalAlpha = 0.4 * (1 - s.t); drawRig(s, sx(s.x, cam), sy(s.y, cam) - ALT, { tint: tier === 5 ? ['#ff5cc8', '#ffe25a', '#5cffd8', '#6a8cff'][floor(clock * 12 + s.t * 4) % 4] : '#ff8a3a' }); ctx.globalAlpha = 1; }
+    if (tier >= 4 && quality > 0.6) for (const s of this.ghosts) { ctx.globalAlpha = 0.4 * (1 - s.t); drawRig(s, sx(s.x, cam), sy(s.y, cam), { tint: GHOST }); ctx.globalAlpha = 1; }
     if (tier >= 3) add(glow(40 + tier * 5, tier === 5 ? `hsl(${floor(clock * 6) * 40 % 360},100%,60%)` : '#ff7a2e'), x, y, 0.55 + 0.2 * sin(this.t * 18));
     drawParts([FLAME], cam);
-    drawRig(this.rig, x, y, { up: g.throwT > 0, run: this.run });
+    drawRig(this.rig, x, y, { up: g.throwT > 0 && floor(this.t * 9) % 2 === 0, run: this.run });
     if (tier >= 4) add(glow(30, '#fff2a0'), x, y - 4, 0.35 + 0.15 * sin(this.t * 24));
-    if (this.pop > 0) add(glow(34, '#ff5a7a'), x, y - 4, this.pop);
-    for (const p of g.gifts) {
-      const t = p.t, a = 46 * sin(t * PI) + ALT * (1 - t) + 14 * t, px = sx(lerp(p.x, p.h.x, t), cam), py = sy(lerp(p.y, p.h.y, t), cam);
-      put(giftSprite(p.h.i % 5), px, py - a, 0.5, 0.5, 1 + 0.35 * sin(t * PI));
-    }
-    for (const p of g.hearts) { const px = sx(p.x, cam), py = sy(p.y, cam) - 10; add(glow(13, '#ff3a6a'), px, py, 0.9); put(heartSprite(), px, py, 0.5, 0.5, p.t < 0.2 ? 0.5 + p.t * 3.5 : 1 + 0.15 * sin(p.t * 30)); }
+    if (this.pop > 0) add(glow(34, '#ff5a7a'), x, y - 4, this.pop * 0.6);
+    // Gifts shrink as they fall, hearts grow as they come up.
+    for (const p of g.gifts) if (p.t > 0) { const t = p.t; put(giftSprite(p.h.i % 5), sx(lerp(p.x, p.h.x, sqrt(t)), cam), sy(lerp(p.y, p.h.y, sqrt(t)), cam) - 16 * sin(t * PI), 0.5, 0.5, 1.1 - 0.7 * t); }
+    for (const p of g.hearts) put(heartSprite(), sx(p.x, cam), sy(p.y, cam), 0.5, 0.5, 1.05 - 0.5 * p.far);
     drawParts([SPARK, BIT], cam);
     this.speedLines();
     drawFlakes(cam.x, cam.y);
-    if (target) this.pointer(target, cam, x, y);
+    if (this.aim && !g.done) this.pointer(this.aim, cam, x, y);
     if (this.flash > 0 && !calm) { ctx.globalAlpha = this.flash * 0.35; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
     this.hud(tier);
     if (this.t < 0.6) iris(x, y, ease(this.t / 0.6) * hypot(W, H));
+  },
+  /** Houses just lit: a ring of light, and the house pops up. */
+  below(cam) {
+    ctx.lineWidth = 1; ctx.strokeStyle = '#fff2a0';
+    for (const h of this.lit) {
+      const x = sx(h.x, cam), y = sy(h.y, cam);
+      if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+      ctx.globalAlpha = 1 - h.t; ctx.beginPath(); ctx.arc(x, y, 6 + h.t * 16, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+      put(miniHouse(h.i, true), x, y + 8, 0.5, 1, 1 + 0.6 * sin(h.t * PI));
+    }
+  },
+  /** Thin clouds between the ground and the sleigh; they pass faster than the ground. */
+  clouds(cam) {
+    ctx.globalAlpha = 0.22;
+    const w = W + 340, h = H + 260;
+    for (let i = 0; i < 5; i++) {
+      const x = hash(i, 90) * w - cam.x * 1.35 + clock * 6, y = hash(i, 91) * h - cam.y * 1.35;
+      ctx.drawImage(cloudSprite(i), round(((x % w) + w) % w) - 160, round(((y % h) + h) % h) - 70);
+    }
+    ctx.globalAlpha = 1;
   },
   speedLines() {
     const { g } = this, v = hypot(g.vx, g.vy) || 1, ux = g.vx / v, uy = g.vy / v;
@@ -1012,7 +1091,7 @@ const gameScene = {
   /** Arrow over the next house, or at the edge of the screen when it is out of sight. */
   pointer(h, cam, px, py) {
     const x = sx(h.x, cam), y = sy(h.y, cam), hop = round(abs(sin(clock * 6)) * 5), fh = freeHeight();
-    if (x > 12 && x < W - 12 && y > 40 && y < fh - 4) { put(memo('arrow', () => pixels(['kkkkkkkkk', 'kyyyyyyyk', 'kywyyyyok', '.kyyyyok.', '..kyyok..', '...kok...', '....k....'], { k: INK, y: '#ffe25a', w: '#fff', o: '#ff9a2e' })), x, y - 40 - hop, 0.5, 1, 2); return; }
+    if (x > 12 && x < W - 12 && y > 40 && y < fh - 4) { put(memo('arrow', () => pixels(['kkkkkkkkk', 'kyyyyyyyk', 'kywyyyyok', '.kyyyyok.', '..kyyok..', '...kok...', '....k....'], { k: INK, y: '#ffe25a', w: '#fff', o: '#ff9a2e' })), x, y - 14 - hop, 0.5, 1, 2); return; }
     const a = atan2(y - py, x - px), r = min(abs((W / 2 - 24) / (cos(a) || 1e-3)), abs((fh / 2 - 24) / (sin(a) || 1e-3)));
     const ax = W / 2 + cos(a) * (r + hop - 5), ay = fh / 2 + sin(a) * (r + hop - 5);
     for (const [s, c] of [[14, INK], [10, '#ffe25a']]) { ctx.fillStyle = c; ctx.beginPath(); for (const [d, l] of [[0, s], [2.45, s], [PI, s * 0.3], [-2.45, s]]) ctx.lineTo(ax + cos(a + d) * l, ay + sin(a + d) * l); ctx.fill(); }
@@ -1020,8 +1099,8 @@ const gameScene = {
   hud(tier) {
     const { g } = this;
     put(giftSprite(0), 8, 7, 0, 0);
-    ctx.drawImage(text(`${g.delivered}/${g.course.houses.length}`, { size: 1 }), 22, 5);
-    ctx.drawImage(text(clockText(g.time)), W - 32, 5);
+    digits(`${g.delivered}/${g.course.houses.length}`, 22, 5);
+    digits(clockText(g.time), W - 6, 5, {}, true);
     // Energy bar, Mega Man style.
     const n = 20, bh = 4, bx = 8, by = 26;
     ctx.fillStyle = INK; ctx.fillRect(bx, by, 12, n * bh + 3);
@@ -1035,13 +1114,13 @@ const gameScene = {
     if (g.idle > 0.02 && g.boost > 0 && floor(clock * 14) % 2) { ctx.strokeStyle = '#ff3b5c'; ctx.lineWidth = 2; ctx.strokeRect(bx - 1, by - 1, 14, n * bh + 5); }
     if (g.combo > 1) {
       const c = TIER_COLS[tier];
-      put(text(String(g.combo), { size: 4, cols: c, depth: 2, skew: 0.18 }), W - 10, 30, 1, 0, 1 + this.pop * 0.25);
+      digits(String(g.combo), W - 8, 30 - round(this.pop * 3), comboStyle(tier), true);
       put(text('COMBO', { size: 1, cols: c, skew: 0.18 }), W - 10, 74, 1, 0);
     }
     for (const w of this.words) {
-      const k = clamp(w.t * 7), out = clamp((w.t - 1.05) * 4), s = W > 300 ? 4 : 2;
+      const k = clamp(w.t * 7), out = clamp((w.t - 1.05) * 4);
       ctx.globalAlpha = 1 - out;
-      put(text(w.str, { size: textBits(w.str)[0].length * s + 20 > W ? 2 : s, cols: w.cols, depth: 3, skew: 0.18 }), W / 2 + out * 40, H * 0.2, 0.5, 0.5, 1 + (1 - k) * 1.6);
+      put(bigWord(w.str, w.cols), W / 2 + out * 40, H * 0.2, 0.5, 0.5, 1 + (1 - k) * 1.6);
       ctx.globalAlpha = 1;
     }
     drawMute(); drawPad();
@@ -1080,35 +1159,37 @@ function finaleCam(box) {
   const mx = 90, top = 80, low = 170 + (H > W ? 60 : 0), w = box.x1 - box.x0 + mx * 2, h = box.y1 - box.y0 + top + low, z = min(W / w, H / h);
   return { x: (box.x0 + box.x1) / 2, y: (box.y0 - top + box.y1 + low) / 2, z };
 }
-const ZOOM_T = 3, TRACE_T = 6.5;
+const ZOOM_T = 4.5;
 const finaleScene = {
   enter(from) {
-    this.g = from.g; this.scenery = from.scenery; this.from = { ...from.cam }; this.rig = from.rig; this.t = 0; this.k = 0; this.sparks = []; this.shells = []; this.next = 0; this.big = 0; this.flash = 0; this.finished = false; this.run = 0; this.meet = null;
+    this.g = from.g; this.scenery = from.scenery; this.from = { ...from.cam }; this.rig = from.rig; this.t = 0; this.sparks = []; this.shells = []; this.next = 0; this.big = 0; this.flash = 0; this.finished = false; this.run = 0;
     parts = []; snd.boost = 1;
-    // One list of points for the whole message; between strokes the pen is up and moves faster.
-    this.pts = [];
-    this.g.course.strokes.forEach((s, i) => { if (i) { const a = s[0], b = this.pts.at(-1), n = ceil(hypot(a[0] - b.x, a[1] - b.y) / 40); for (let k = 1; k < n; k++) this.pts.push({ x: lerp(b.x, a[0], k / n), y: lerp(b.y, a[1], k / n), up: true }); } for (const p of s) this.pts.push({ x: p[0], y: p[1], dot: s.length === 1 }); });
     this.resize();
   },
-  resize() { this.end = finaleCam(this.g.course.box); this.line = sprite(W, H); this.edge = sprite(W, H); this.tint = sprite(W, H); this.drawn = 0; },
-  start() { if (this.t > ZOOM_T + TRACE_T + 1.5) { setScene(gameScene); startMusic(0); } },
+  resize() {
+    this.end = finaleCam(this.g.course.box); this.still = null;
+    this.halo = sprite(W, H); this.haloed = 0;
+  },
+  /** Light of all the houses together, from high above: a few houses per frame while the camera moves. */
+  growHalo() {
+    const hs = this.g.course.houses, img = glow(max(5, round(34 * this.end.z)), '#ff961e'), x = this.halo.getContext('2d');
+    x.globalCompositeOperation = 'lighter'; x.globalAlpha = 0.9;
+    for (let n = this.finished ? 60 : 8; n && this.haloed < hs.length; n--) { const h = hs[this.haloed++]; x.drawImage(img, sx(h.x, this.end) - (img.width >> 1), sy(h.y, this.end) - (img.width >> 1)); }
+  },
+  start() { if (this.t > ZOOM_T + 2) { setScene(gameScene); startMusic(0); } },
   camera() {
-    const t = ease(ease(clamp(this.t / ZOOM_T))), z = this.end.z ** t, k = (1 / z - 1) / (1 / this.end.z - 1);
+    const t = ease(clamp(this.t / ZOOM_T)), z = this.end.z ** t, k = (1 / z - 1) / (1 / this.end.z - 1);
     return { x: lerp(this.from.x, this.end.x, k), y: lerp(this.from.y, this.end.y, k), z };
   },
   update(dt) {
     this.t += dt; this.run += dt * 4; this.flash = max(0, this.flash - dt * 1.6);
-    this.k = clamp((this.t - ZOOM_T) / TRACE_T) * (this.pts.length - 1);
-    const p = this.pts[floor(this.k)], q = this.pts[min(this.pts.length - 1, floor(this.k) + 6)];
-    if (this.t < ZOOM_T) moveRig(this.rig, this.rig.a3, dt); else if (hypot(q.x - p.x, q.y - p.y) > 1) moveRig(this.rig, atan2(q.y - p.y, q.x - p.x), dt);
-    for (const h of this.g.course.houses) h.t += dt;
-    const tracing = this.k > 0 && !this.finished;
-    if (tracing) for (let i = 0; i < 3; i++) this.sparks.push(spark(sx(p.x, this.end), sy(p.y, this.end), rnd(60, -60), rnd(60, -60), rnd(0.8, 0.3), ['#ffe25a', '#fff', '#ff8af0'][i], 40));
-    if (tracing && this.k >= this.pts.length - 1) { this.finished = true; this.flash = 1; startMusic(1); this.burst(W / 2, H / 2, 1.5); }
+    this.growHalo();
+    if (this.t > ZOOM_T && !this.finished) { this.finished = true; this.flash = 1; startMusic(1); }
+    if (this.t > ZOOM_T + 1.5) prepareGame();
     if (this.finished) {
       // Fireworks burst from the centre of the screen: big ones there, and rockets shot from it in every direction.
       if ((this.big -= dt) < 0) { this.big = 1.5; this.burst(W / 2, H / 2, 1.5); }
-      if ((this.next -= dt) < 0) { this.next = rnd(0.32, 0.12); const a = rnd(TAU), r = rnd(0.95, 0.5); this.shells.push({ t: 0, x: W / 2 + cos(a) * W * 0.47 * r, y: H / 2 + sin(a) * H * 0.45 * r }); play('shoot'); }
+      if ((this.next -= dt) < 0) { this.next = rnd(0.32, 0.12) / quality; const a = rnd(TAU), r = rnd(0.95, 0.5); this.shells.push({ t: 0, x: W / 2 + cos(a) * W * 0.47 * r, y: H / 2 + sin(a) * H * 0.45 * r }); play('shoot'); }
     }
     this.shells = this.shells.filter((s) => {
       s.t += dt / 0.55;
@@ -1125,7 +1206,7 @@ const finaleScene = {
   burst(x, y, size) {
     play('boom', min(1, size * 0.7));
     const hue = rnd(360), kind = floor(rnd(4)), n = round(90 * size + 20), v = 175 * size * clamp(min(W, H) / 315, 0.7, 1.3);
-    for (let i = 0; i < n && this.sparks.length < 1500; i++) {
+    for (let i = 0; i < n && this.sparks.length < 1000 * quality; i++) {
       const a = (i / n) * TAU;
       let r = kind === 0 ? sqrt(rnd()) : kind === 1 ? (i % 3 ? 1 : 0.5) : kind === 2 ? 0.55 + 0.45 * abs(cos(a * 2.5)) : 1, vx, vy;
       if (kind !== 1 && i % 5 < 2) r *= rnd(0.9, 0.2);
@@ -1135,60 +1216,41 @@ const finaleScene = {
     }
     for (const c of ['#ffffff']) for (let i = 0; i < 10; i++) { const a = rnd(TAU); this.sparks.push(spark(x, y, cos(a) * 60, sin(a) * 60, 0.3, c, 0)); }
   },
-  reached(k) { // number of houses met by the first k points
-    if (!this.meet) this.meet = this.g.course.houses.map((h) => this.pts.findIndex((p) => !p.up && hypot(p.x - h.x, p.y - h.y) < 6));
-    let n = 0;
-    while (n < this.meet.length && this.meet[n] <= k) n++;
-    return n;
-  },
-  trace() { // adds the new points of the line to its layers
-    const c = this.end, r = max(3, round(UNIT * c.z * 0.19)), l = this.line.getContext('2d'), e = this.edge.getContext('2d');
-    for (; this.drawn <= this.k; this.drawn++) {
-      const p = this.pts[this.drawn];
-      if (p.up) continue;
-      const d = p.dot ? r + 3 : r, x = sx(p.x, c), y = sy(p.y, c);
-      l.drawImage(disc(d, '#ffffff'), x - (d >> 1), y - (d >> 1));
-      e.drawImage(disc(d + 4, '#3a0a4e'), x - (d >> 1) - 2, y - (d >> 1) - 1);
-    }
-  },
   draw() {
-    const cam = this.camera(), g = this.g, dark = clamp((this.t - ZOOM_T * 0.5) / (ZOOM_T * 0.5));
-    drawWorld(g, this.scenery, cam, null);
-    ctx.globalAlpha = 0.52 * dark; ctx.fillStyle = '#12083a'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
-    if (dark > 0) for (const h of g.course.houses) add(glow(7, '#ffb03a'), sx(h.x, cam), sy(h.y, cam), dark);
-    if (this.t < ZOOM_T) drawRig(this.rig, sx(g.x, cam), sy(g.y - ALT, cam), { k: max(0.45, cam.z), run: this.run });
-    const fw = () => { ctx.globalCompositeOperation = 'lighter'; for (const s of this.sparks) { const t = s.life / s.max; ctx.globalAlpha = min(1, t * 2); ctx.fillStyle = s.color; const d = t > 0.6 ? 3 : t > 0.25 ? 2 : 1; ctx.fillRect(round(s.x), round(s.y), d, d); ctx.globalAlpha *= 0.4; ctx.fillRect(round(s.x - s.vx * 0.035), round(s.y - s.vy * 0.035), d, d); ctx.fillRect(round(s.x - s.vx * 0.07), round(s.y - s.vy * 0.07), 1, 1); } ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; };
-    if (this.finished) fw();
-    if (this.k > 0) {
-      this.trace();
-      const x = this.tint.getContext('2d'), grad = x.createLinearGradient(0, 0, W, H * 0.5), sh = (clock * 0.22) % 1;
-      x.globalCompositeOperation = 'copy'; x.drawImage(this.line, 0, 0); x.globalCompositeOperation = 'source-in';
-      const pal = ['#ffe25a', '#ffffff', '#ffb52e', '#ff6a8a', '#ffd0f8', '#ffcb3a'];
-      for (let i = 0; i <= 12; i++) grad.addColorStop(i / 12, mix(pal, (i / 12) * 6 - sh * 6 + 6));
-      x.fillStyle = grad; x.fillRect(0, 0, W, H);
-      ctx.drawImage(this.edge, 0, 0);
-      ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.16 + (this.finished ? 0.07 * sin(clock * 6) : 0);
-      for (const [a, b] of [[-3, 0], [3, 0], [0, -3], [0, 3]]) ctx.drawImage(this.tint, a, b);
-      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-      ctx.drawImage(this.tint, 0, 0);
-      if (!this.finished) { const p = this.pts[floor(this.k)], px = sx(p.x, cam), py = sy(p.y, cam); add(glow(26, '#ffe25a'), px, py, 1); drawRig(this.rig, px, py - 6, { k: 0.6, run: this.run }); }
+    const cam = this.camera(), g = this.g, t = clamp(this.t / ZOOM_T), dark = ease(clamp((t - 0.35) / 0.65));
+    const world = () => { drawWorld(this.scenery, cam); ctx.globalAlpha = 0.66 * dark; ctx.fillStyle = '#0c0630'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; };
+    if (t < 1) world();
+    else { // the camera no longer moves: keep the picture
+      if (!this.still) { world(); this.still = sprite(W, H, (x) => x.drawImage(canvas, 0, 0)); }
+      ctx.drawImage(this.still, 0, 0);
     }
-    // The houses the line has reached shine through it, like bulbs on a string.
-    const lit = this.k >= this.pts.length - 1 ? Infinity : this.reached(floor(this.k)), size = max(2, round(UNIT * cam.z * 0.1));
-    if (this.k > 0) for (const h of g.course.houses) if (h.i < lit) { const x = sx(h.x, cam), y = sy(h.y, cam), on = (floor(clock * 3) + h.i) % 3; put(disc(size, on ? '#ffffff' : '#fff2a0'), x, y); if (!on) add(glow(9, '#ffe9a0'), x, y, 0.8); }
-    if (!this.finished) fw();
+    if (t < 1) { const away = this.t * this.t * 60; drawRig(this.rig, sx(g.x, cam) + cos(this.rig.a3) * away, sy(g.y, cam) + sin(this.rig.a3) * away, { k: max(0.3, cam.z), run: this.run }); }
+    ctx.globalCompositeOperation = 'lighter';
+    for (const s of this.sparks) { const k = s.life / s.max, d = k > 0.6 ? 3 : k > 0.25 ? 2 : 1; ctx.globalAlpha = min(1, k * 2); ctx.fillStyle = s.color; ctx.fillRect(round(s.x), round(s.y), d, d); ctx.globalAlpha *= 0.4; ctx.fillRect(round(s.x - s.vx * 0.05), round(s.y - s.vy * 0.05), d, d); }
+    if (t === 1) { ctx.globalAlpha = 0.75 + 0.25 * sin(clock * 4); ctx.drawImage(this.halo, 0, 0); }
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    // From up there each lit house is a golden pixel, and together they write the message. A wave of light runs along it.
+    if (dark > 0) {
+      const wave = ((this.t - ZOOM_T) * 0.45) % 1.3, n = g.course.houses.length, d = max(2, round(10 * cam.z));
+      ctx.globalAlpha = dark;
+      for (const h of g.course.houses) {
+        const k = abs(h.i / n - wave), near = this.finished && k < 0.035, e = near ? d + 1 : d;
+        ctx.fillStyle = near || (h.i * 7 + floor(clock * 6)) % 23 === 0 ? '#ffffff' : h.i % 3 ? '#ffd23e' : '#fff0a0';
+        ctx.fillRect(sx(h.x, cam) - (e >> 1), sy(h.y, cam) - (e >> 1), e, e);
+      }
+      ctx.globalAlpha = 1;
+    }
     drawFlakes(0, 0, 60);
-    if (this.flash > 0 && !calm) { ctx.globalAlpha = this.flash * 0.8; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
-    const since = this.t - ZOOM_T - TRACE_T;
-    if (since > 1.2) {
+    if (this.flash > 0 && !calm) { ctx.globalAlpha = this.flash * 0.7; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    const since = this.t - ZOOM_T;
+    if (since > 1.5) {
       put(text(`${g.course.houses.length} CADEAUX EN ${clockText(g.time)} - COMBO MAX ${g.best}`), W / 2, H - (W > H ? 22 : 40));
-      if (since > 1.8 && (since * 1.5) % 1 < 0.7) put(text(input.isTouch ? 'TOUCHE POUR REJOUER' : 'ENTRÉE POUR REJOUER', { cols: GOLD }), W / 2, H - (W > H ? 9 : 24));
+      if (since > 2 && (since * 1.5) % 1 < 0.7) put(text(input.isTouch ? 'TOUCHE POUR REJOUER' : 'ENTRÉE POUR REJOUER', { cols: GOLD }), W / 2, H - (W > H ? 9 : 24));
     }
     drawMute();
   },
 };
 const spark = (x, y, vx, vy, life, color, g) => ({ x, y, vx, vy, life, max: life, color, g });
-function mix(pal, t) { const n = pal.length, i = floor(t), a = rgb(pal[i % n]), b = rgb(pal[(i + 1) % n]), k = t - i; return `rgb(${a.map((v, j) => round(lerp(v, b[j], k)))})`; }
 
 // ───────────────────────────── 7. Main loop and input ─────────────────────────────
 
@@ -1247,8 +1309,12 @@ function start(el) {
   input.isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   resize(); listen(); setScene(titleScene);
   let last = performance.now();
+  let slow = 0;
   const frame = (now) => {
-    const dt = clamp((now - last) / 1000, 0, 0.05);
+    const ms = now - last, dt = clamp(ms / 1000, 0, 0.05);
+    // Under 50 frames per second for a while: fewer particles.
+    if (ms < 250) slow = clamp(slow + (ms > 20 ? 1 : -0.6), 0, 60);
+    if (slow === 60 && quality > 0.3) { quality -= 0.25; slow = 0; }
     last = now; clock += dt;
     scene.update(dt); scene.draw();
     requestAnimationFrame(frame);
@@ -1256,8 +1322,10 @@ function start(el) {
   requestAnimationFrame(frame);
   // Prepare the sprites of the flight while the title is shown.
   let i = 0;
-  const warm = () => { const a = ((i >> 3) / ANGLES) * TAU; if (i % 8 < 4) deerSprite(a, i % 4); else if (i % 8 < 6) sleighSprite(a, i % 2 > 0); if (++i < ANGLES * 8) setTimeout(warm, i % 6 ? 0 : 12); };
+  const warm = () => { const a = ((i >> 3) / ANGLES) * TAU; if (i % 8 < 4) deerSprite(a, i % 4); else if (i % 8 < 6) sleighSprite(a, i % 2 > 0); else if (i % 8 === 6) deerSprite(a, 0, GHOST); else sleighSprite(a, false, GHOST); if (i < 60) text(String(i % 10), comboStyle(floor(i / 10))); else if (i < 66) bigWord(TIER_TEXT[i - 60] || "C'EST PARTI !", i > 60 ? TIER_COLS[i - 60] : GOLD);
+    if (++i < ANGLES * 8) setTimeout(warm, 8); };
   setTimeout(warm, 300);
+  setTimeout(prepareGame, 200);
 }
 
 if (typeof document !== 'undefined') start(document.getElementById('game'));

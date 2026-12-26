@@ -17,19 +17,18 @@ test('game.js can be loaded without a browser', () => {
 
 test('houses are apart from each other and the next one is always near, or lamps lead to it', () => {
   const { houses, lamps } = makeCourse();
-  assert.ok(houses.length > 80 && houses.length < 140);
-  for (const a of houses) for (const b of houses) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 55);
+  assert.ok(houses.length > 700 && houses.length < 1400);
+  for (const a of houses) for (const b of houses) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 15);
   for (let i = 1; i < houses.length; i++) {
     const a = houses[i - 1], b = houses[i];
     // Where a stroke goes back over itself, the houses already visited lead the way. 150 px: well inside the screen.
-    const guides = [...lamps, ...houses.slice(0, i)];
-    if (Math.hypot(a.x - b.x, a.y - b.y) > 200) assert.ok(guides.some((l) => Math.hypot(b.x - l.x, b.y - l.y) < 150), `before house ${i}`);
+    if (Math.hypot(a.x - b.x, a.y - b.y) > 150) assert.ok([...lamps, ...houses.slice(0, i)].some((l) => Math.hypot(b.x - l.x, b.y - l.y) < 150), `before house ${i}`);
   }
 });
 
 test('the sleigh accelerates to its target speed, and skids when it turns', () => {
   const g = newGame();
-  g.x += 1000; g.y = -800; // away from the houses
+  g.x += 1000; g.y = -850; // away from the houses
   step(g, -1, 0, DT);
   assert.ok(Math.hypot(g.vx, g.vy) < RULES.speed / 4);
   run(g, -1, 0, 2);
@@ -76,6 +75,14 @@ test('the whole course can be flown with 8 directions, in a reasonable time', ()
   assert.ok(g.done, `${g.delivered}/${g.course.houses.length} after ${t.toFixed()} s`);
   assert.ok(t > 25 && t < 120, `${t.toFixed()} s`);
   console.log(`flown in ${t.toFixed()} s, best combo ${g.best}`);
+});
+
+test('flying about 80 px beside the streets is enough to deliver to every house of a letter', () => {
+  const g = newGame(), I = g.course.strokes[10]; // the I: a straight line
+  const near = g.course.houses.filter((h) => I.some(([x, y]) => Math.hypot(h.x - x, h.y - y) < 20));
+  g.x = I[0][0] - 80; g.y = I[0][1] + 60;
+  run(g, 0, -1, 4);
+  assert.ok(near.length > 30 && near.every((h) => h.state === 2));
 });
 
 test('every bar of the tune is complete', () => {
