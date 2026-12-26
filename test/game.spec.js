@@ -28,7 +28,7 @@ test('arrow keys fly the sleigh, with music, and it delivers', async ({ page }) 
   await page.keyboard.press('Enter');
   await inGame(page);
   await page.keyboard.down('ArrowRight');
-  await page.waitForFunction(() => gameScene.g.boost > 0);
+  await page.waitForFunction(() => gameScene.g.delivered > 0);
   expect(await page.evaluate(() => [input.x, input.y, snd.playing, gameScene.g.delivered > 0])).toEqual([1, 0, true, true]);
   await page.keyboard.down('ArrowUp');
   expect(await page.evaluate(() => [input.x, input.y])).toEqual([1, -1]);

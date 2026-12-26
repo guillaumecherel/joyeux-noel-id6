@@ -40,14 +40,6 @@ test('the sleigh accelerates to its target speed, and skids when it turns', () =
   assert.ok(Math.abs(g.vx) < 5 && g.vy > RULES.speed - 5);
 });
 
-test('the boost does not make the sleigh faster', () => {
-  const g = newGame();
-  g.x += 1000; g.y = -850; g.boost = 1; // away from the houses
-  run(g, 1, 0, 3);
-  assert.equal(g.boost, 1);
-  assert.ok(Math.abs(g.vx - RULES.speed) < 1);
-});
-
 test('turning is quick: a missed house can be fetched', () => {
   for (const [x, y, slide] of [[-1, 0, 25], [0, 1, 55]]) { // half-turn, then right angle
     const g = newGame();
@@ -61,28 +53,32 @@ test('turning is quick: a missed house can be fetched', () => {
   }
 });
 
-test('a house nearby gets a gift, then its heart gives a boost', () => {
+test('a house nearby gets a gift, then its heart joins the combo', () => {
   const g = newGame(), h = g.course.houses[0];
   g.x = h.x - 60; g.y = h.y;
   const seen = [];
   for (let t = 0; t < 2; t += DT) { step(g, 0, 0, DT); seen.push(...g.events.splice(0).map((e) => e.e)); if (seen.includes('heart')) break; }
   assert.deepEqual(['throw', 'land', 'heart'].map((e) => seen.includes(e)), [true, true, true]);
-  assert.ok(g.boost > 0 && h.state === 2);
+  assert.ok(g.combo > 0 && h.state === 2);
 });
 
-test('the boost lasts while a direction is held, and half a second more', () => {
+test('the combo lasts while a direction is held, and half a second more', () => {
   const g = newGame();
-  g.boost = 0.6; g.combo = 7;
-  run(g, -1, 0, 3);
-  assert.equal(g.boost, 0.6);
+  g.y = -850; g.combo = 7; // away from the houses
+  run(g, -1, 0, 1);
   run(g, 0, 0, 0.45);
-  assert.equal(g.boost, 0.6);
+  assert.equal(g.combo, 7);
   run(g, 0, -1, 0.1);
   run(g, 0, 0, 0.45);
-  assert.equal(g.boost, 0.6);
-  run(g, 0, 0, 0.7);
-  assert.equal(g.boost, 0);
+  assert.equal(g.combo, 7);
+  run(g, 0, 0, 0.1);
   assert.equal(g.combo, 0);
+});
+
+test('a message comes at each fifth of the gifts, and the finale at the last', () => {
+  const g = newGame(), n = g.course.houses.length, at = [];
+  for (const h of g.course.houses) { h.state = 1; g.gifts = [{ h, x: g.x, y: g.y, t: 0.999 }]; step(g, 0, 0, DT); for (const e of g.events.splice(0)) if (e.e === 'tier') at.push([g.delivered, e.tier]); }
+  assert.deepEqual(at, [1, 2, 3, 4].map((k) => [Math.ceil((n * k) / 5), k + 1]));
 });
 
 test('the whole course can be flown with 8 directions, in a reasonable time', () => {
