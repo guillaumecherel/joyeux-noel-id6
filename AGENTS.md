@@ -8,14 +8,14 @@ Small JavaScript game, served by GitHub Pages from the repo root. Must stay ligh
 
 ## Sandbox
 
-Edit files on the host, but run everything else (node, npm, **and git**) in the microsandbox `joyeux-noel-id6`, which mounts this folder at `/app`:
+Sessions run inside the microsandbox `joyeux-noel-id6` (project at `/app`). If your folder is `/app`, just run:
 
-    msb start joyeux-noel-id6                 # if stopped (stops after 30 min idle)
-    msb exec joyeux-noel-id6 -- npm run setup # install dependencies and Chromium
-    msb exec joyeux-noel-id6 -- npm test
-    msb exec joyeux-noel-id6 -- git push
+    npm run setup   # install dependencies and Chromium
+    npm test
+    git push
 
-- Never run git or project code on the host: hooks and config here are writable from the sandbox.
-- Recreate it: `~/.config/joyeux-noel-id6/create-sandbox.sh` (host, outside the repo on purpose).
-- Memory is capped at 4 GB (host: 7.7 GB, no swap). It must not run alongside the sandbox `pi-roam-diagoriente` (5 GB): check `msb list` before starting; if that one is running, ask the user, don't stop it yourself. Run `msb stop joyeux-noel-id6` when done.
-- `git push` signs through a host ssh-agent (user service `joyeux-noel-id6-agent`) over vsock. The deploy key never enters the sandbox; don't copy or mount it there.
+If you are on the host instead (`/home/debian/joyeux-noel-id6`), prefix with `msb exec joyeux-noel-id6 --`. Never run git or project code on the host: hooks and config here are writable from the sandbox.
+
+- `git push` signs through a host ssh-agent over vsock (`GIT_SSH` is preset). The deploy key is never in the sandbox; don't copy or mount it there.
+- Memory is capped at 4 GB (host: 7.7 GB, no swap). Never run it alongside the sandbox `pi-roam-diagoriente`; ask the user before stopping that one.
+- Host setup, outside the repo on purpose: `~/.config/joyeux-noel-id6/` (`create-sandbox.sh` recreates the sandbox; Pi Roam connects through the SSH alias `joyeux-noel-id6`, without any port).
