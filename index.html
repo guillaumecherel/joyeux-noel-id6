@@ -10,11 +10,5 @@ html, body { margin: 0; height: 100%; background: #0b0a24; overflow: hidden; ove
 canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none; user-select: none; -webkit-user-select: none; outline: none }
 </style>
 <canvas id="game" tabindex="0" role="img" aria-label="Jeu : dirige le traîneau du Père Noël avec les flèches du clavier et livre un cadeau à chaque maison"></canvas>
-<script>
-// GitHub Pages lets browsers keep files for 10 minutes: an address that changes every minute always gets the latest game.
-const script = document.createElement('script');
-script.src = 'game.js?' + Math.floor(Date.now() / 60000);
-document.body.append(script);
-</script>
-<noscript>Ce jeu a besoin de JavaScript.</noscript>
+<script defer src="game.js"></script>
 </html>
