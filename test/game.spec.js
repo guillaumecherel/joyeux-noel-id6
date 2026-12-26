@@ -51,6 +51,24 @@ test('the last house leads to the message and the fireworks, then to a new game'
   await inGame(page);
 });
 
+test('hidden sliders tune the reach and the speed', async ({ page }) => {
+  await expect(page.locator('#tuning')).toHaveCount(0);
+  await page.evaluate(() => setScene(gameScene));
+  await page.keyboard.press('r');
+  const before = await page.evaluate(() => ({ ...RULES }));
+  await page.locator('input[name=reach]').fill('200');
+  await page.locator('input[name=speed]').fill('100');
+  expect(await page.evaluate(() => [RULES.reach, RULES.speed])).toEqual([200, 100]);
+  await expect(page.locator('#tuning')).toContainText('Vitesse : 100');
+  await page.getByText('Par défaut').click();
+  expect(await page.evaluate(() => ({ ...RULES }))).toEqual(before);
+  await page.locator('input[name=speed]').click(); // the arrows still steer after using a slider
+  await page.keyboard.down('ArrowLeft');
+  expect(await page.evaluate(() => input.x)).toBe(-1);
+  await page.keyboard.press('r');
+  await expect(page.locator('#tuning')).toBeHidden();
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
 

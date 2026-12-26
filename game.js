@@ -1035,6 +1035,7 @@ const gameScene = {
     const cam = { x: this.cam.x + round(rnd(q, -q)), y: this.cam.y + round(rnd(q, -q)), z: 1 };
     drawWorld(this.scenery, cam);
     this.below(cam);
+    if (tuning && !tuning.hidden) { ctx.strokeStyle = '#ffe25a'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.arc(sx(g.x, cam), sy(g.y, cam), RULES.reach, 0, TAU); ctx.stroke(); ctx.setLineDash([]); }
     const x = sx(g.x, cam), y = sy(g.y, cam) + round(sin(this.t * 4) * 1.5);
     ctx.globalAlpha = 0.3; // shadow on the snow
     for (const p of rigParts(this.rig, x + SHADE.x, y + SHADE.y, 0.6)) { const r = p.deer ? 4 : 8; ctx.fillStyle = '#0f1a4a'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.62, 0, 0, TAU); ctx.fill(); }
@@ -1262,11 +1263,34 @@ const held = new Set();
 function readKeys() { let x = 0, y = 0; for (const k of held) { x += KEYS[k][0]; y += KEYS[k][1]; } input.x = Math.sign(x); input.y = Math.sign(y); }
 function toggleMute() { snd.muted = !snd.muted; if (snd.ac) snd.master.gain.value = snd.muted ? 0 : 0.8; }
 
+/** Hidden panel to tune the game while playing: key R, or #reglages in the address (for phones). */
+let tuning = null;
+const SLIDERS = [['reach', "Rayon d'envoi", 20, 250], ['speed', 'Vitesse', 60, 400]];
+function toggleTuning() {
+  if (tuning) { tuning.hidden = !tuning.hidden; return; }
+  const initial = { ...RULES }, make = (tag, props, parent) => { const el = Object.assign(document.createElement(tag), props); parent.append(el); return el; };
+  tuning = make('div', { id: 'tuning' }, document.body);
+  tuning.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);width:min(250px,56vw);padding:8px 12px;box-sizing:border-box;background:#1a1033e0;color:#fff;border:2px solid #ffe25a;font:13px monospace';
+  const refresh = SLIDERS.map(([key, name, lo, hi]) => {
+    const label = make('label', { style: 'display:block' }, tuning), title = make('span', {}, label);
+    const slider = make('input', { type: 'range', min: lo, max: hi, step: 5, name: key, style: 'display:block;width:100%;height:28px;margin:0;accent-color:#ec3144' }, label);
+    const show = () => { slider.value = RULES[key]; title.textContent = `${name} : ${RULES[key]}`; };
+    slider.addEventListener('input', () => { RULES[key] = +slider.value; show(); });
+    slider.addEventListener('change', () => slider.blur());
+    show();
+    return show;
+  });
+  const reset = make('button', { textContent: 'Par défaut', style: 'font:inherit' }, tuning);
+  reset.addEventListener('click', () => { Object.assign(RULES, initial); refresh.forEach((f) => f()); reset.blur(); });
+}
+
 function listen() {
   addEventListener('resize', resize);
+  if (location.hash === '#reglages') toggleTuning();
+  addEventListener('hashchange', () => { if (location.hash === '#reglages' && (!tuning || tuning.hidden)) toggleTuning(); });
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (KEYS[e.code]) { input.isTouch = false; held.add(e.code); readKeys(); e.preventDefault(); if (scene === titleScene && !e.repeat) scene.start(); } else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') { e.preventDefault(); if (!e.repeat) scene.start(); } else if (e.key.toLowerCase() === 'm' && !e.repeat) toggleMute();
+    if (KEYS[e.code]) { input.isTouch = false; held.add(e.code); readKeys(); e.preventDefault(); if (scene === titleScene && !e.repeat) scene.start(); } else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') { e.preventDefault(); if (!e.repeat) scene.start(); } else if (e.key.toLowerCase() === 'm' && !e.repeat) toggleMute(); else if (e.key.toLowerCase() === 'r' && !e.repeat) toggleTuning();
   });
   addEventListener('keyup', (e) => { if (held.delete(e.code)) readKeys(); });
   addEventListener('blur', () => { held.clear(); input.touch = null; readKeys(); });
