@@ -135,8 +135,7 @@ function makeCourse() {
 // ───────────────────────────── 2. Rules ─────────────────────────────
 
 const RULES = {
-  speed: 165, // target speed without boost, px/s
-  boostSpeed: 215, // added at full boost
+  speed: 165, // target speed, px/s; always the same: the boost only brings effects and music
   heart: 0.006, // boost given by one heart; there are about ten houses every 100 px
   grace: 0.5, // seconds without a direction before the boost goes
   drain: 1.1, // boost lost per second after that
@@ -165,8 +164,8 @@ function step(g, ix, iy, dt) {
   // The reindeer turn first; the speed follows with some inertia: that gap is the skid.
   if (on) {
     g.idle = 0;
-    g.a += angDiff(atan2(iy, ix), g.a) * (1 - exp(-dt * (8 + 4 * g.boost)));
-    const v = RULES.speed + RULES.boostSpeed * g.boost, k = 1 - exp(-dt * (3.4 + 2.4 * g.boost));
+    g.a += angDiff(atan2(iy, ix), g.a) * (1 - exp(-dt * 8));
+    const v = RULES.speed, k = 1 - exp(-dt * 3.4);
     g.vx += (cos(g.a) * v - g.vx) * k;
     g.vy += (sin(g.a) * v - g.vy) * k;
   } else {
@@ -319,7 +318,7 @@ function musicTick() {
   if (!snd.playing || ac.state !== 'running') return;
   if (snd.next < ac.currentTime - 0.2) snd.next = ac.currentTime + 0.05;
   while (snd.next < ac.currentTime + 0.2) {
-    const len = 30 / (186 + 22 * snd.boost);
+    const len = 30 / 186;
     playStep(snd.step, snd.next, len);
     snd.next += len;
     if (++snd.step >= TUNE.lead.length) { snd.step = TUNE.starts[1]; snd.key = (snd.key + 2) % 6; } // up a tone each time round
@@ -967,7 +966,7 @@ const gameScene = {
     this.scenery = prepared.scenery; prepared = null;
     this.lit = []; this.aim = null;
     this.rig = newRig(); this.cam = { x: g.x + 60, y: g.y, z: 1 }; this.off = { x: 60, y: 0 };
-    this.t = 0; this.shake = 0; this.flash = 0; this.pop = 0; this.words = []; this.ghosts = []; this.ghostT = 0; this.run = 0; this.lastDrift = 0; this.lines = [];
+    this.t = 0; this.shake = 0; this.flash = 0; this.pop = 0; this.words = []; this.ghosts = []; this.ghostT = 0; this.run = 0; this.lastDrift = 0;
     snd.boost = 0; parts = [];
     this.say("C'EST PARTI !", GOLD);
     this.queue = null;
@@ -985,7 +984,7 @@ const gameScene = {
     const speed = hypot(g.vx, g.vy), tier = tierOf(g.boost);
     this.run += dt * (0.6 + speed / 90);
     // The camera looks ahead of the sleigh.
-    const reach = min(W, H) * 0.24, k = 1 - exp(-dt * 2.6), m = clamp(speed / 330);
+    const reach = min(W, H) * 0.24, k = 1 - exp(-dt * 2.6), m = clamp(speed / 220);
     this.off.x += (((g.vx / (speed || 1)) * m * reach * (W > H ? 1.5 : 1)) - this.off.x) * k;
     this.off.y += (((g.vy / (speed || 1)) * m * reach * (W > H ? 1 : 1.5)) - this.off.y) * k;
     this.cam.x = g.x + this.off.x; this.cam.y = g.y + this.off.y + (H - freeHeight()) / 2; // centred above the touch arrows
@@ -999,9 +998,6 @@ const gameScene = {
     moveParts(dt);
     for (const w of this.words) w.t += dt;
     this.words = this.words.filter((w) => w.t < 1.3);
-    for (const l of this.lines) l.t += dt * 3.2;
-    this.lines = this.lines.filter((l) => l.t < 1);
-    if (tier > 0 && speed > 200 && rnd() < dt * 14 * tier) this.lines.push({ x: rnd(W), y: rnd(H), t: 0, l: rnd(60, 24) });
     this.ghostT -= dt;
     if (this.ghostT < 0) { this.ghostT = 0.05; if (tier >= 4) this.ghosts.push({ ...this.rig, x: g.x, y: g.y, t: 0 }); }
     for (const q of this.ghosts) q.t += dt * 4;
@@ -1032,7 +1028,7 @@ const gameScene = {
     } else if (e.e === 'tier') {
       this.shake = 5; this.flash = 1; this.say(TIER_TEXT[e.tier], TIER_COLS[e.tier]);
       for (let i = 0; i < 36; i++) { const a = (i / 36) * TAU; emit(i % 3 ? SPARK : FLAME, g.x, g.y, g.vx + cos(a) * 230, g.vy + sin(a) * 200, rnd(0.6, 0.35), i % 3 ? 3 : 10, i % 3 ? '#fff2a0' : 0); }
-    } else if (e.e === 'lost') { if (e.combo > 40) this.say('BOOST PERDU...', ICE); } else if (e.e === 'done') setScene(finaleScene, this);
+    } else if (e.e === 'lost') { if (e.combo > 40) this.say('COMBO PERDU...', ICE); } else if (e.e === 'done') setScene(finaleScene, this);
   },
   draw() {
     const { g } = this, tier = tierOf(g.boost), q = calm ? 0 : this.shake;
@@ -1055,7 +1051,6 @@ const gameScene = {
     for (const p of g.gifts) if (p.t > 0) { const t = p.t; put(giftSprite(p.h.i % 5), sx(lerp(p.x, p.h.x, sqrt(t)), cam), sy(lerp(p.y, p.h.y, sqrt(t)), cam) - 16 * sin(t * PI), 0.5, 0.5, 1.1 - 0.7 * t); }
     for (const p of g.hearts) put(heartSprite(), sx(p.x, cam), sy(p.y, cam), 0.5, 0.5, 1.05 - 0.5 * p.far);
     drawParts([SPARK, BIT], cam);
-    this.speedLines();
     drawFlakes(cam.x, cam.y);
     if (this.aim && !g.done) this.pointer(this.aim, cam, x, y);
     if (this.flash > 0 && !calm) { ctx.globalAlpha = this.flash * 0.35; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
@@ -1080,12 +1075,6 @@ const gameScene = {
       const x = hash(i, 90) * w - cam.x * 1.35 + clock * 6, y = hash(i, 91) * h - cam.y * 1.35;
       ctx.drawImage(cloudSprite(i), round(((x % w) + w) % w) - 160, round(((y % h) + h) % h) - 70);
     }
-    ctx.globalAlpha = 1;
-  },
-  speedLines() {
-    const { g } = this, v = hypot(g.vx, g.vy) || 1, ux = g.vx / v, uy = g.vy / v;
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
-    for (const l of this.lines) { const x = l.x - ux * l.t * 260, y = l.y - uy * l.t * 260; ctx.globalAlpha = 0.6 * (1 - l.t); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - ux * l.l, y - uy * l.l); ctx.stroke(); }
     ctx.globalAlpha = 1;
   },
   /** Arrow over the next house, or at the edge of the screen when it is out of sight. */

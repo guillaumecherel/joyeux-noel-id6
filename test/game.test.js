@@ -40,6 +40,14 @@ test('the sleigh accelerates to its target speed, and skids when it turns', () =
   assert.ok(Math.abs(g.vx) < 5 && g.vy > RULES.speed - 5);
 });
 
+test('the boost does not make the sleigh faster', () => {
+  const g = newGame();
+  g.x += 1000; g.y = -850; g.boost = 1; // away from the houses
+  run(g, 1, 0, 3);
+  assert.equal(g.boost, 1);
+  assert.ok(Math.abs(g.vx - RULES.speed) < 1);
+});
+
 test('a house nearby gets a gift, then its heart gives a boost', () => {
   const g = newGame(), h = g.course.houses[0];
   g.x = h.x - 60; g.y = h.y;
@@ -73,7 +81,7 @@ test('the whole course can be flown with 8 directions, in a reasonable time', ()
     for (let i = 0; i < 9; i++) { step(g, Math.round(Math.cos(a)), Math.round(Math.sin(a)), DT); t += DT; }
   }
   assert.ok(g.done, `${g.delivered}/${g.course.houses.length} after ${t.toFixed()} s`);
-  assert.ok(t > 25 && t < 120, `${t.toFixed()} s`);
+  assert.ok(t > 40 && t < 120, `${t.toFixed()} s`);
   console.log(`flown in ${t.toFixed()} s, best combo ${g.best}`);
 });
 
