@@ -135,11 +135,13 @@ function makeCourse() {
 // ───────────────────────────── 2. Rules ─────────────────────────────
 
 const RULES = {
-  speed: 165, // target speed, px/s; always the same: the boost only brings effects and music
+  speed: 250, // target speed, px/s; always the same: the boost only brings effects and music
+  turn: 16, // how fast the reindeer turn, per second
+  grip: 9, // how fast the sleigh follows them, per second: lower skids more
   heart: 0.006, // boost given by one heart; there are about ten houses every 100 px
   grace: 0.5, // seconds without a direction before the boost goes
   drain: 1.1, // boost lost per second after that
-  reach: 105, // Santa throws a gift to every house within this distance
+  reach: 160, // Santa throws a gift to every house within this distance
   fall: 0.5, // seconds for a gift to reach its house
 };
 const tierOf = (boost) => (boost >= 0.999 ? 5 : boost >= 0.75 ? 4 : boost >= 0.5 ? 3 : boost >= 0.28 ? 2 : boost >= 0.1 ? 1 : 0);
@@ -164,8 +166,8 @@ function step(g, ix, iy, dt) {
   // The reindeer turn first; the speed follows with some inertia: that gap is the skid.
   if (on) {
     g.idle = 0;
-    g.a += angDiff(atan2(iy, ix), g.a) * (1 - exp(-dt * 8));
-    const v = RULES.speed, k = 1 - exp(-dt * 3.4);
+    g.a += angDiff(atan2(iy, ix), g.a) * (1 - exp(-dt * RULES.turn));
+    const v = RULES.speed, k = 1 - exp(-dt * RULES.grip);
     g.vx += (cos(g.a) * v - g.vx) * k;
     g.vy += (sin(g.a) * v - g.vy) * k;
   } else {
@@ -984,7 +986,7 @@ const gameScene = {
     const speed = hypot(g.vx, g.vy), tier = tierOf(g.boost);
     this.run += dt * (0.6 + speed / 90);
     // The camera looks ahead of the sleigh.
-    const reach = min(W, H) * 0.24, k = 1 - exp(-dt * 2.6), m = clamp(speed / 220);
+    const reach = min(W, H) * 0.24, k = 1 - exp(-dt * 3.5), m = clamp(speed / 220);
     this.off.x += (((g.vx / (speed || 1)) * m * reach * (W > H ? 1.5 : 1)) - this.off.x) * k;
     this.off.y += (((g.vy / (speed || 1)) * m * reach * (W > H ? 1 : 1.5)) - this.off.y) * k;
     this.cam.x = g.x + this.off.x; this.cam.y = g.y + this.off.y + (H - freeHeight()) / 2; // centred above the touch arrows

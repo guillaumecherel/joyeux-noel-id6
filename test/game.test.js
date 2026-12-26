@@ -33,7 +33,7 @@ test('the sleigh accelerates to its target speed, and skids when it turns', () =
   assert.ok(Math.hypot(g.vx, g.vy) < RULES.speed / 4);
   run(g, -1, 0, 2);
   assert.ok(Math.abs(g.vx + RULES.speed) < 5);
-  run(g, 0, 1, 0.15);
+  run(g, 0, 1, 0.1);
   assert.ok(g.vx < -40, 'still slides sideways');
   assert.ok(Math.abs(g.drift) > 0.2);
   run(g, 0, 1, 2);
@@ -46,6 +46,19 @@ test('the boost does not make the sleigh faster', () => {
   run(g, 1, 0, 3);
   assert.equal(g.boost, 1);
   assert.ok(Math.abs(g.vx - RULES.speed) < 1);
+});
+
+test('turning is quick: a missed house can be fetched', () => {
+  for (const [x, y, slide] of [[-1, 0, 25], [0, 1, 55]]) { // half-turn, then right angle
+    const g = newGame();
+    g.x += 600; g.y = -850; // away from the houses
+    run(g, 1, 0, 1.5);
+    const from = g.x;
+    let far = 0, t = 0;
+    for (; g.vx * x + g.vy * y < RULES.speed * 0.9 && t < 3; t += DT) { step(g, x, y, DT); far = Math.max(far, g.x - from); }
+    assert.ok(t < 0.45, `${t.toFixed(2)} s`);
+    assert.ok(far > 5 && far < slide, `${far.toFixed()} px`);
+  }
 });
 
 test('a house nearby gets a gift, then its heart gives a boost', () => {
@@ -81,14 +94,14 @@ test('the whole course can be flown with 8 directions, in a reasonable time', ()
     for (let i = 0; i < 9; i++) { step(g, Math.round(Math.cos(a)), Math.round(Math.sin(a)), DT); t += DT; }
   }
   assert.ok(g.done, `${g.delivered}/${g.course.houses.length} after ${t.toFixed()} s`);
-  assert.ok(t > 40 && t < 120, `${t.toFixed()} s`);
+  assert.ok(t > 30 && t < 120, `${t.toFixed()} s`);
   console.log(`flown in ${t.toFixed()} s, best combo ${g.best}`);
 });
 
-test('flying about 80 px beside the streets is enough to deliver to every house of a letter', () => {
+test('flying about 130 px beside the streets is enough to deliver to every house of a letter', () => {
   const g = newGame(), I = g.course.strokes[10]; // the I: a straight line
   const near = g.course.houses.filter((h) => I.some(([x, y]) => Math.hypot(h.x - x, h.y - y) < 20));
-  g.x = I[0][0] - 80; g.y = I[0][1] + 60;
+  g.x = I[0][0] - 130; g.y = I[0][1] + 60;
   run(g, 0, -1, 4);
   assert.ok(near.length > 30 && near.every((h) => h.state === 2));
 });
