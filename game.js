@@ -135,7 +135,7 @@ function makeCourse() {
 // ───────────────────────────── 2. Rules ─────────────────────────────
 
 const RULES = {
-  speed: 250, // target speed, px/s; always the same: the boost only brings effects and music
+  speed: 200, // target speed, px/s; always the same: the boost only brings effects and music
   turn: 16, // how fast the reindeer turn, per second
   grip: 9, // how fast the sleigh follows them, per second: lower skids more
   heart: 0.006, // boost given by one heart; there are about ten houses every 100 px
