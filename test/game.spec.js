@@ -40,13 +40,14 @@ test('arrow keys fly the sleigh, with music, and it delivers', async ({ page }) 
 });
 
 test('the last house leads to the message and the fireworks, then to a new game', async ({ page }) => {
-  await page.evaluate(() => { setScene(gameScene); for (const h of gameScene.g.course.houses) h.state = 2; gameScene.g.delivered = gameScene.g.course.houses.length; });
+  await page.evaluate(() => { setScene(gameScene); for (const h of gameScene.g.town.houses) h.state = 2; gameScene.g.delivered = gameScene.g.town.houses.length; });
   await page.waitForFunction(() => scene === finaleScene);
   await page.evaluate(() => { finaleScene.t = ZOOM_T - 0.2; });
   await page.waitForFunction(() => finaleScene.finished && finaleScene.sparks.length > 50);
-  const [inside, n] = await page.evaluate(() => { const c = finaleScene.camera(), hs = finaleScene.g.course.houses; return [hs.filter((h) => sx(h.x, c) > 5 && sx(h.x, c) < W - 5 && sy(h.y, c) > 5 && sy(h.y, c) < H - 5).length, hs.length]; });
+  const [inside, n] = await page.evaluate(() => { const c = finaleScene.camera(), hs = finaleScene.g.town.houses.filter((h) => h.msg); return [hs.filter((h) => sx(h.x, c) > 5 && sx(h.x, c) < W - 5 && sy(h.y, c) > 5 && sy(h.y, c) < H - 5).length, hs.length]; });
   expect(inside).toBe(n);
-  await page.waitForFunction(() => finaleScene.t > ZOOM_T + 2.1);
+  await page.evaluate(() => { finaleScene.t = ZOOM_T + SYNC_T - 0.1; });
+  await page.waitForFunction(() => finaleScene.t > ZOOM_T + SYNC_T + 1.1);
   await page.keyboard.press('Enter');
   await inGame(page);
 });

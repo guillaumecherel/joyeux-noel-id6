@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const context = vm.createContext({});
 vm.runInContext(readFileSync(new URL('../game.js', import.meta.url), 'utf8'), context, { filename: 'game.js' });
 const get = (name) => vm.runInContext(name, context);
-const [newGame, step, nextHouse, makeCourse, RULES, TUNE] = ['newGame', 'step', 'nextHouse', 'makeCourse', 'RULES', 'TUNE'].map(get);
+const [newGame, step, nextHouse, makeTown, RULES, TUNE] = ['newGame', 'step', 'nextHouse', 'makeTown', 'RULES', 'TUNE'].map(get);
 const DT = 1 / 60;
 const run = (g, x, y, seconds) => { for (let t = 0; t < seconds; t += DT) step(g, x, y, DT); };
 
@@ -15,20 +15,28 @@ test('game.js can be loaded without a browser', () => {
   assert.equal(get('TITLE'), 'Joyeux Noël');
 });
 
-test('houses are apart from each other and the next one is always near, or lamps lead to it', () => {
-  const { houses, lamps } = makeCourse();
-  assert.ok(houses.length > 700 && houses.length < 1400);
+test('the town gets denser: one house in sight, then three, then five, then more and more', () => {
+  const { houses, start } = makeTown();
+  assert.ok(houses.length > 1800 && houses.length < 3000, `${houses.length} houses`);
   for (const a of houses) for (const b of houses) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 15);
-  for (let i = 1; i < houses.length; i++) {
-    const a = houses[i - 1], b = houses[i];
-    // Where a stroke goes back over itself, the houses already visited lead the way. 150 px: well inside the screen.
-    if (Math.hypot(a.x - b.x, a.y - b.y) > 150) assert.ok([...lamps, ...houses.slice(0, i)].some((l) => Math.hypot(b.x - l.x, b.y - l.y) < 150), `before house ${i}`);
-  }
+  const seen = (x) => houses.filter((h) => Math.abs(h.x - x) < 320 && Math.abs(h.y - 40) < 180).length;
+  assert.equal(seen(start.x + 60), 1);
+  assert.equal(seen(start.x + 670), 3);
+  assert.equal(seen(start.x + 1230), 5);
+  const way = [-1000, -800, -600, -400, 0].map(seen);
+  assert.deepEqual(way, [...way].sort((a, b) => a - b));
+  assert.ok(way.at(-1) > 300);
+  for (const kind of ['mairie', 'eglise', 'ecole', 'pompiers', 'police', 'magasin']) assert.ok(houses.some((h) => h.kind === kind), kind);
+});
+
+test('every part of the message has houses', () => {
+  const { houses } = makeTown(), message = houses.filter((h) => h.msg);
+  for (const [x, y] of get('messagePoints')()) assert.ok(message.some((h) => Math.hypot(h.x - x, h.y - y) < 26), `${x | 0}, ${y | 0}`);
 });
 
 test('the sleigh accelerates to its target speed, and skids when it turns', () => {
   const g = newGame();
-  g.x += 1000; g.y = -850; // away from the houses
+  g.x += 1000; g.y = -700; // away from the houses
   step(g, -1, 0, DT);
   assert.ok(Math.hypot(g.vx, g.vy) < RULES.speed / 4);
   run(g, -1, 0, 2);
@@ -43,7 +51,7 @@ test('the sleigh accelerates to its target speed, and skids when it turns', () =
 test('turning is quick: a missed house can be fetched', () => {
   for (const [x, y, slide] of [[-1, 0, 25], [0, 1, 55]]) { // half-turn, then right angle
     const g = newGame();
-    g.x += 600; g.y = -850; // away from the houses
+    g.y = -700; // away from the houses
     run(g, 1, 0, 1.5);
     const from = g.x;
     let far = 0, t = 0;
@@ -54,8 +62,8 @@ test('turning is quick: a missed house can be fetched', () => {
 });
 
 test('a house nearby gets a gift, then its heart joins the combo', () => {
-  const g = newGame(), h = g.course.houses[0];
-  g.x = h.x - 60; g.y = h.y;
+  const g = newGame(), h = g.town.houses[0];
+  g.x = h.x - 50; g.y = h.y;
   const seen = [];
   for (let t = 0; t < 2; t += DT) { step(g, 0, 0, DT); seen.push(...g.events.splice(0).map((e) => e.e)); if (seen.includes('heart')) break; }
   assert.deepEqual(['throw', 'land', 'heart'].map((e) => seen.includes(e)), [true, true, true]);
@@ -64,7 +72,7 @@ test('a house nearby gets a gift, then its heart joins the combo', () => {
 
 test('the combo lasts while a direction is held, and half a second more', () => {
   const g = newGame();
-  g.y = -850; g.combo = 7; // away from the houses
+  g.y = -700; g.combo = 7; // away from the houses
   run(g, -1, 0, 1);
   run(g, 0, 0, 0.45);
   assert.equal(g.combo, 7);
@@ -76,30 +84,40 @@ test('the combo lasts while a direction is held, and half a second more', () => 
 });
 
 test('a message comes at each fifth of the gifts, and the finale at the last', () => {
-  const g = newGame(), n = g.course.houses.length, at = [];
-  for (const h of g.course.houses) { h.state = 1; g.gifts = [{ h, x: g.x, y: g.y, t: 0.999 }]; step(g, 0, 0, DT); for (const e of g.events.splice(0)) if (e.e === 'tier') at.push([g.delivered, e.tier]); }
+  const g = newGame(), n = g.town.houses.length, at = [];
+  for (const h of g.town.houses) { h.state = 1; g.gifts = [{ h, x: g.x, y: g.y, t: 0.999 }]; step(g, 0, 0, DT); for (const e of g.events.splice(0)) if (e.e === 'tier') at.push([g.delivered, e.tier]); }
   assert.deepEqual(at, [1, 2, 3, 4].map((k) => [Math.ceil((n * k) / 5), k + 1]));
 });
 
 test('the whole course can be flown with 8 directions, in a reasonable time', () => {
   const g = newGame();
   let t = 0;
-  while (!g.done && t < 180) {
+  while (!g.done && t < 240) {
     const h = nextHouse(g), a = h ? Math.round(Math.atan2(h.y - g.y, h.x - g.x) / (Math.PI / 4)) * (Math.PI / 4) : g.a;
     // A human reacts about 7 times a second.
     for (let i = 0; i < 9; i++) { step(g, Math.round(Math.cos(a)), Math.round(Math.sin(a)), DT); t += DT; }
   }
-  assert.ok(g.done, `${g.delivered}/${g.course.houses.length} after ${t.toFixed()} s`);
-  assert.ok(t > 30 && t < 120, `${t.toFixed()} s`);
+  assert.ok(g.done, `${g.delivered}/${g.town.houses.length} after ${t.toFixed()} s`);
+  assert.ok(t > 60 && t < 180, `${t.toFixed()} s`);
   console.log(`flown in ${t.toFixed()} s, best combo ${g.best}`);
 });
 
-test('flying about 130 px beside the streets is enough to deliver to every house of a letter', () => {
-  const g = newGame(), I = g.course.strokes[10]; // the I: a straight line
-  const near = g.course.houses.filter((h) => I.some(([x, y]) => Math.hypot(h.x - x, h.y - y) < 20));
-  g.x = I[0][0] - 130; g.y = I[0][1] + 60;
-  run(g, 0, -1, 4);
-  assert.ok(near.length > 30 && near.every((h) => h.state === 2));
+test('the reach grows at each level, up to the full one', () => {
+  const g = newGame(), n = g.town.houses.length, reachOf = get('reachOf');
+  const levels = [0, 0.2, 0.4, 0.6, 0.8, 1].map((k) => { g.delivered = Math.ceil(n * k); return reachOf(g); });
+  assert.deepEqual(levels, [60, 90, 120, 150, 180, 180]);
+});
+
+test('the blinking falls into step: the message, then the rest of the town', () => {
+  const { houses } = makeTown(), [blink, SYNC_T, BLINK, MESSAGE] = ['blink', 'SYNC_T', 'BLINK', 'MESSAGE'].map(get);
+  const share = (t, msg) => { const hs = houses.filter((h) => h.msg === msg); return hs.filter((h) => blink(h, t) > 0.5).length / hs.length; };
+  assert.equal(share(0, true) + share(0, false), 2); // all lit at first
+  for (const msg of [true, false]) assert.ok(share(1.2, msg) > 0.2 && share(1.2, msg) < 0.8, 'at random');
+  for (const turn of [0, 1, 5]) {
+    const t = SYNC_T + turn * BLINK;
+    assert.deepEqual([share(t + BLINK * MESSAGE / 2, true), share(t + BLINK * MESSAGE / 2, false)], [1, 0]);
+    assert.deepEqual([share(t + BLINK * (1 + MESSAGE) / 2, true), share(t + BLINK * (1 + MESSAGE) / 2, false)], [0, 1]);
+  }
 });
 
 test('every bar of the tune is complete', () => {
