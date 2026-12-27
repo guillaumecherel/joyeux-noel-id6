@@ -22,7 +22,7 @@ test('the player meets one house, then three, then five, then a network of place
   const seen = (x) => houses.filter((h) => Math.abs(h.x - x) < 320 && Math.abs(h.y - 40) < 180).length;
   assert.deepEqual([60, 525, 945].map((d) => seen(start.x + d)), [1, 3, 5]);
   const sizes = places.map((p) => houses.filter((h) => Math.hypot(h.x - p.x, h.y - p.y) < p.r + 5).length).sort((a, b) => b - a);
-  assert.ok(sizes[0] > 60 && sizes.some((n) => n > 20 && n < 50) && sizes.at(-1) > 0 && sizes.at(-1) < 8, `${sizes}`);
+  assert.ok(sizes[0] > 60 && sizes.some((n) => n > 20 && n < 50) && sizes.at(-1) > 0 && sizes.at(-1) < 9, `${sizes}`);
   for (const kind of ['mairie', 'eglise', 'ecole', 'pompiers', 'police', 'magasin']) assert.ok(houses.some((h) => h.kind === kind), kind);
 });
 
@@ -38,13 +38,15 @@ test('roads link all the places, and no house stands on a road', () => {
   for (const h of houses) assert.ok(roads.every((r) => r.every(([x, y]) => Math.hypot(h.x - x, h.y - y) > 7)), `house ${h.i}`);
 });
 
-test('each light of the message has its own house, not too far', () => {
-  const { houses, lights } = makeTown(), message = houses.filter((h) => h.msg), points = get('messageCurves')().flat();
-  assert.equal(message.length, lights.length);
-  assert.equal(new Set(message.map((h) => `${h.mx},${h.my}`)).size, lights.length);
-  for (const [x, y] of points) assert.ok(message.some((h) => Math.hypot(h.mx - x, h.my - y) < 25), `hole at ${x | 0}, ${y | 0}`);
-  assert.ok(houses.length - message.length > 200, 'enough other houses to take turns with');
-  assert.ok(Math.max(...message.map((h) => Math.hypot(h.x - h.mx, h.y - h.my))) < 200);
+test('houses that never move write the message: no large hole, nothing far from the strokes, nothing that shows in play', () => {
+  const { houses } = makeTown(), curves = get('messageCurves')(), points = curves.flat(), message = houses.filter((h) => h.msg);
+  const away = (h) => Math.min(...points.map(([x, y]) => Math.hypot(h.x - x, h.y - y)));
+  for (const h of message) assert.ok(away(h) < 31, `house ${h.i} is ${away(h).toFixed()} px away`);
+  const holes = points.filter(([x, y]) => !message.some((h) => Math.hypot(h.x - x, h.y - y) < 32));
+  assert.ok(holes.length / points.length < 0.02, `${holes.length} of ${points.length} points in the dark`);
+  assert.ok(houses.length - message.length > message.length, 'more houses outside the message than in it');
+  const farms = houses.filter((h) => h.kind === 'ferme');
+  assert.ok(farms.some((h) => h.msg) && farms.some((h) => !h.msg), 'farms do not give the message away');
 });
 
 test('the sleigh accelerates to its target speed, and skids when it turns', () => {
