@@ -15,29 +15,36 @@ test('game.js can be loaded without a browser', () => {
   assert.equal(get('TITLE'), 'Joyeux Noël');
 });
 
-test('the town gets denser: one house in sight, then three, then five, then more and more', () => {
-  const { houses, start } = makeTown();
-  assert.ok(houses.length > 700 && houses.length < 1200, `${houses.length} houses`);
+test('the player meets one house, then three, then five, then a network of places of all sizes', () => {
+  const { houses, places, start } = makeTown();
+  assert.ok(houses.length > 500 && houses.length < 900, `${houses.length} houses`);
   for (const a of houses) for (const b of houses) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 18);
   const seen = (x) => houses.filter((h) => Math.abs(h.x - x) < 320 && Math.abs(h.y - 40) < 180).length;
-  assert.equal(seen(start.x + 60), 1);
-  assert.equal(seen(start.x + 525), 3);
-  assert.equal(seen(start.x + 945), 5);
-  const way = [-900, -700, -500, -300, 0].map(seen);
-  assert.deepEqual(way, [...way].sort((a, b) => a - b));
-  assert.ok(way.at(-1) > 180);
+  assert.deepEqual([60, 525, 945].map((d) => seen(start.x + d)), [1, 3, 5]);
+  const sizes = places.map((p) => houses.filter((h) => Math.hypot(h.x - p.x, h.y - p.y) < p.r + 5).length).sort((a, b) => b - a);
+  assert.ok(sizes[0] > 60 && sizes.some((n) => n > 20 && n < 50) && sizes.at(-1) > 0 && sizes.at(-1) < 8, `${sizes}`);
   for (const kind of ['mairie', 'eglise', 'ecole', 'pompiers', 'police', 'magasin']) assert.ok(houses.some((h) => h.kind === kind), kind);
 });
 
-test('the houses are at random, and the lights of those near the message write it without holes', () => {
-  const { houses } = makeTown(), points = get('messageCurves')().flat(), message = houses.filter((h) => h.msg);
+test('roads link all the places, and no house stands on a road', () => {
+  const { houses, places, roads } = makeTown(), ends = roads.map((r) => [r[0], r.at(-1)]);
+  const reached = new Set([places[0]]);
+  const at = (p, [x, y]) => Math.hypot(p.x - x, p.y - y) < 1;
+  for (let more = true; more;) {
+    more = false;
+    for (const e of ends) { const [a, b] = e.map((q) => places.find((p) => at(p, q))); if (a && b && reached.has(a) !== reached.has(b)) { reached.add(a).add(b); more = true; } }
+  }
+  assert.equal(reached.size, places.length);
+  for (const h of houses) assert.ok(roads.every((r) => r.every(([x, y]) => Math.hypot(h.x - x, h.y - y) > 7)), `house ${h.i}`);
+});
+
+test('each light of the message has its own house, not too far', () => {
+  const { houses, lights } = makeTown(), message = houses.filter((h) => h.msg), points = get('messageCurves')().flat();
+  assert.equal(message.length, lights.length);
+  assert.equal(new Set(message.map((h) => `${h.mx},${h.my}`)).size, lights.length);
   for (const [x, y] of points) assert.ok(message.some((h) => Math.hypot(h.mx - x, h.my - y) < 25), `hole at ${x | 0}, ${y | 0}`);
-  const moves = message.map((h) => Math.hypot(h.x - h.mx, h.y - h.my));
-  assert.ok(Math.max(...moves) < 60, `a light moves by ${Math.max(...moves).toFixed()} px`);
-  // In play nothing gives the letters away: houses are not closer together there than just beside.
-  const count = (dx, dy) => houses.filter((h) => points.some(([x, y]) => Math.hypot(h.x - x - dx, h.y - y - dy) < 10)).length;
-  const beside = [[25, 0], [-25, 0], [0, 25], [0, -25]].map(([x, y]) => count(x, y)).reduce((a, b) => a + b) / 4;
-  assert.ok(Math.abs(count(0, 0) / beside - 1) < 0.2, `${count(0, 0)} houses on the strokes, ${beside} beside`);
+  assert.ok(houses.length - message.length > 200, 'enough other houses to take turns with');
+  assert.ok(Math.max(...message.map((h) => Math.hypot(h.x - h.mx, h.y - h.my))) < 200);
 });
 
 test('the sleigh accelerates to its target speed, and skids when it turns', () => {

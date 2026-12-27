@@ -22,9 +22,8 @@ const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = Math.i
 
 // ───────────────────────────── 1. Town ─────────────────────────────
 
-const UNIT = 66; // world pixels per letter unit (an "o" is 2 units high)
-const INK_WIDTH = 0.3; // houses this close to a stroke (in units) belong to the message
-const SUBURB = 130; // how far houses go beyond the message, px
+const UNIT = 72; // world pixels per letter unit (an "o" is 2 units high)
+const LIGHT_GAP = 0.35; // between two lights of the message, in units
 
 // The message, hidden in the middle of the town. Baseline at y = 0, y down. A stroke is a list of smooth curves
 // joined by corners: [curve, curve…], a curve is [x, y, x, y…].
@@ -82,52 +81,83 @@ function spline(pts, every) {
 /** The curves of the message, each a list of points in the world, its centre at 0, 0. */
 const messageCurves = () => LINES.flatMap((line) => line.strokes.flatMap((curves) => curves.map((c) => spline(c.map((v, i) => (i % 2 ? v + line.y - 1.3 : v + line.x - 8) * UNIT), 6))));
 
-/** Distance between neighbours at a point: tight in the centre, then looser and looser outside. */
-function spacing(x, y) {
-  const w = 8.4 * UNIT, h = 5.3 * UNIT, out = hypot(max(0, abs(x) - w), max(0, abs(y) - h)), t = min(1, max(abs(x) / w, abs(y) / h));
-  return 24 + 5 * t * t + 45 * (out / SUBURB) ** 1.3;
+/** The places: a city in the middle, then towns, villages and hamlets, smaller and smaller, with fields between. */
+function makePlaces(w, h) {
+  const places = [{ x: 0, y: -10, r: 185 }];
+  for (let k = 0; k < 6000; k++) {
+    const x = (hash(k, 41) * 2 - 1) * (w + 50), y = (hash(k, 42) * 2 - 1) * (h + 50), far = min(1, hypot(x / w, y / h));
+    // The large ones first, then smaller ones where there is still room.
+    const r = lerp(150, 100, far) * (k < 40 ? 0.8 + 0.2 * hash(k, 43) : k < 600 ? 0.5 + 0.25 * hash(k, 43) : 0.28 + 0.22 * hash(k, 43));
+    if (places.every((p) => hypot(p.x - x, p.y - y) > p.r + r + 16 + 24 * hash(k, 44))) places.push({ x, y, r });
+  }
+  return places;
 }
 
-/** A town scattered at random, always the same one. The player comes from the countryside, on the left. */
+/** Roads between places: every one can be reached, and a few more make loops. */
+function makeRoads(places) {
+  const roads = [], gap = (a, b) => hypot(a.x - b.x, a.y - b.y) - a.r - b.r, linked = [places[0]], left = places.slice(1), pairs = new Set();
+  const link = (a, b) => {
+    const i = places.indexOf(a), j = places.indexOf(b), key = min(i, j) * 1000 + max(i, j);
+    if (pairs.has(key)) return;
+    pairs.add(key);
+    const bend = (hash(key, 45) - 0.5) * 0.4, dx = b.x - a.x, dy = b.y - a.y;
+    roads.push(spline([a.x, a.y, a.x + dx * 0.33 - dy * bend * 0.8, a.y + dy * 0.33 + dx * bend * 0.8, a.x + dx * 0.67 - dy * bend * 0.6, a.y + dy * 0.67 + dx * bend * 0.6, b.x, b.y], 6));
+  };
+  while (left.length) {
+    let best = [Infinity];
+    for (const a of linked) for (const b of left) { const d = gap(a, b); if (d < best[0]) best = [d, a, b]; }
+    link(best[1], best[2]); linked.push(best[2]); left.splice(left.indexOf(best[2]), 1);
+  }
+  places.forEach((a, i) => places.slice(0, i).forEach((b, j) => { if (gap(a, b) < 75 && hash(i, j + 70) < 0.35) link(a, b); }));
+  return roads;
+}
+
+/** A network of towns and villages, always the same one. The player comes from the countryside, on the left. */
+let townPlan = null;
 function makeTown() {
-  const houses = [], grid = new Map(), cell = 160;
+  if (!townPlan) townPlan = planTown();
+  return { ...townPlan, houses: townPlan.houses.map((h) => ({ ...h })) };
+}
+function planTown() {
+  const houses = [], grid = new Map(), cell = 64;
   const add = (x, y, kind = '') => { const h = { i: houses.length, x: round(x), y: round(y), kind, state: 0, msg: false }, k = floor(x / cell) * 4096 + floor(y / cell); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(h); houses.push(h); };
   const free = (x, y, d) => {
     const a = floor((x - d) / cell), b = floor((x + d) / cell), c = floor((y - d) / cell), e = floor((y + d) / cell);
     for (let i = a; i <= b; i++) for (let j = c; j <= e; j++) for (const h of grid.get(i * 4096 + j) || []) { const m = h.kind ? max(d, 28) : d; if ((h.x - x) ** 2 + (h.y - y) ** 2 < m * m) return false; }
     return true;
   };
-  const w = 8.4 * UNIT, h = 5.3 * UNIT, edge = -w - SUBURB;
-  // On the way: one house, then three, then five.
-  const start = { x: edge - 1270, y: 40 };
-  for (const [x, y] of [[200, 10], [500, -50], [560, 40], [490, 75], [880, -70], [945, 10], [885, 85], [1000, -45], [1010, 90]]) add(start.x + x, start.y + y);
-  // Public buildings, few and apart. The town hall is as close to the middle as possible.
-  const apart = (x, y) => free(x, y, 28) && houses.every((p) => !p.kind || hypot(p.x - x, p.y - y) > 170);
-  for (let k = 0; ; k++) { const x = 6 * sqrt(k) * cos(k * 2.4), y = 6 * sqrt(k) * sin(k * 2.4); if (apart(x, y)) { add(x, y, 'mairie'); break; } }
-  const kinds = ['eglise', 'ecole', 'pompiers', 'police', 'magasin', 'magasin'];
-  for (let k = 0, n = 0; k < 900 && n < 14; k++) { const x = (hash(k, 11) * 2 - 1) * w * 1.1, y = (hash(k, 12) * 2 - 1) * h * 1.1; if (apart(x, y)) add(x, y, kinds[n++ % 6]); }
-  // Houses, everywhere there is room for one.
-  for (let k = 0; k < 20000; k++) {
-    const far = k % 4 === 3, x = (hash(k, 21) * 2 - 1) * (far ? w + SUBURB : w), y = (hash(k, 22) * 2 - 1) * (far ? h + SUBURB : h);
-    if (hypot(max(0, abs(x) - w), max(0, abs(y) - h)) < SUBURB && free(x, y, spacing(x, y))) add(x, y);
-  }
-  // The houses that happen to be near a stroke of the message will blink out of step with the others. In the finale
-  // their lights slide a little (to mx, my), onto the stroke and more evenly along it (6 points, 36 px at most): chance leaves no hole in a letter.
-  const curves = messageCurves(), near = curves.map(() => []), reach = (INK_WIDTH * UNIT) ** 2;
-  for (const p of houses) {
-    let best = reach, on = -1, at = 0;
-    curves.forEach((c, i) => c.forEach(([x, y], k) => { const d = (p.x - x) ** 2 + (p.y - y) ** 2; if (d < best) { best = d; on = i; at = k; } }));
-    if (on >= 0) near[on].push({ p, at });
-  }
-  curves.forEach((c, i) => {
-    const list = near[i], [x, y] = c[0];
-    if (c.length === 1 && !list.length) list.push({ p: houses.filter((p) => !p.kind).sort((a, b) => hypot(a.x - x, a.y - y) - hypot(b.x - x, b.y - y))[0], at: 0 }); // a dot needs a house
-    list.sort((a, b) => a.at - b.at).forEach(({ p, at }, k) => { const q = c[round(at + clamp((((k + 0.5) / list.length) * (c.length - 1) - at) * 0.9, -6, 6))]; p.msg = true; p.mx = q[0]; p.my = q[1]; });
+  const w = 8.2 * UNIT, h = 5 * UNIT, edge = -w - 110, places = makePlaces(w, h), roads = makeRoads(places);
+  // The road from the countryside to the closest village; on the way, one house, then three, then five.
+  const start = { x: edge - 1270, y: 40 }, gate = places.reduce((a, b) => (hypot(b.x - edge, b.y - 20) < hypot(a.x - edge, a.y - 20) ? b : a));
+  roads.push(spline([start.x - 500, 60, start.x, 40, start.x + 400, 55, start.x + 900, 25, edge - 60, 30, gate.x, gate.y], 6));
+  for (const [x, y] of [[200, -28], [500, -34], [570, -30], [530, 62], [880, -58], [950, -40], [885, 45], [1000, -62], [1010, 48]]) add(start.x + x, start.y + y);
+  const paved = new Set();
+  for (const road of roads) for (const [x, y] of road) for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (i * i + j * j < 4) paved.add((floor(x / 7) + i) * 4096 + floor(y / 7) + j);
+  const clear = (x, y, d) => free(x, y, d) && !paved.has(floor(x / 7) * 4096 + floor(y / 7));
+  places.forEach((p, n) => {
+    const spot = (k, reach) => { const a = hash(k, n + 51) * TAU, d = sqrt(hash(k, n + 52)) * reach; return [p.x + cos(a) * d, p.y + sin(a) * d * 0.9, d]; };
+    // Public buildings: all of them in the city, two in towns, one in some villages, none in hamlets.
+    const kinds = n === 0 ? ['mairie', 'eglise', 'ecole', 'pompiers', 'police', 'magasin'] : p.r > 68 ? ['eglise', ['ecole', 'magasin', 'police', 'pompiers'][n % 4]] : p.r > 45 && n % 2 ? [['eglise', 'magasin'][(n >> 1) % 2]] : [];
+    kinds.forEach((kind, i) => { for (let k = 0; k < 60; k++) { const [x, y] = spot(k + i * 100, p.r * (i ? 0.8 : 0.35)); if (clear(x, y, 32)) { add(x, y, kind); break; } } });
+    // Houses: close together in the centre, looser at the edge, which is not a perfect circle.
+    for (let k = 0; k < p.r * p.r * 0.7; k++) {
+      const [x, y, d] = spot(k + 1000, p.r), a = atan2(y - p.y, x - p.x), rim = p.r * (0.84 + 0.16 * sin(a * 3 + n) * cos(a * 2 + n * 2));
+      if (d < rim && clear(x, y, 19.5 + 5 * (d / p.r) ** 2)) add(x, y);
+    }
   });
-  // The road from the countryside; it fades into the town.
-  const road = spline([start.x - 500, 60, start.x, 40, start.x + 400, 55, start.x + 900, 20, edge, 20, -w, 10], 6);
+  // The message: evenly spaced lights along its strokes, each given by the closest house still free. In the finale the
+  // light slides from the house to its place (mx, my).
+  const lights = [];
+  for (const c of messageCurves()) {
+    const n = max(1, round(((c.length - 1) * 6) / (LIGHT_GAP * UNIT)));
+    for (let k = 0; k <= n; k++) { const [x, y] = c[round((k / n) * (c.length - 1))]; if (lights.every((l) => hypot(l[0] - x, l[1] - y) > LIGHT_GAP * UNIT * 0.6)) lights.push([x, y]); }
+  }
+  const pairs = [], used = new Set();
+  lights.forEach(([x, y], l) => houses.forEach((p) => { const d = hypot(p.x - x, p.y - y); if (d < 260) pairs.push([d, l, p]); }));
+  pairs.sort((a, b) => a[0] - b[0]);
+  for (const [, l, p] of pairs) if (!p.msg && !used.has(l)) { used.add(l); p.msg = true; [p.mx, p.my] = lights[l]; }
   const f = { x0: -8 * UNIT, x1: 8 * UNIT, y0: -4.9 * UNIT, y1: 4.9 * UNIT };
-  return { houses, road, start, frame: f, box: { x0: start.x + 200, y0: -h - SUBURB, x1: w + SUBURB, y1: h + SUBURB } };
+  return { houses, roads, places, lights, start, frame: f, box: { x0: start.x + 200, y0: -h - 100, x1: w + 100, y1: h + 100 } };
 }
 
 // ───────────────────────────── 2. Rules ─────────────────────────────
@@ -686,7 +716,7 @@ const groundTile = () => memo('ground', () => sprite(CHUNK, CHUNK, (x) => {
  *  squares; a house that lights up is painted again over its square. */
 function makeScenery(town) {
   const chunks = new Map(), decor = new Map(), cell = 25, busy = new Set();
-  for (const [x, y, m] of [...town.road.filter((_, i) => i % 2 === 0).map(([a, b]) => [a, b, 1]), ...town.houses.map((h) => [h.x, h.y - 4, 1])]) { const a = floor(x / 16), b = floor(y / 16); for (let j = -m; j <= m + 1; j++) for (let i = -m; i <= m; i++) busy.add((a + i) * 65536 + b + j); }
+  for (const [x, y, m] of [...town.roads.flat().filter((_, i) => i % 2 === 0).map(([a, b]) => [a, b, 1]), ...town.houses.map((h) => [h.x, h.y - 4, 1])]) { const a = floor(x / 16), b = floor(y / 16); for (let j = -m; j <= m + 1; j++) for (let i = -m; i <= m; i++) busy.add((a + i) * 65536 + b + j); }
   const free = (x, y) => !busy.has(floor(x / 16) * 65536 + floor(y / 16));
   const decorAt = (cx, cy) => {
     const key = cx * 65536 + cy;
@@ -707,11 +737,10 @@ function makeScenery(town) {
     const X = gx * CHUNK, Y = gy * CHUNK;
     x.drawImage(groundTile(), 0, 0);
     for (const [r, color] of [[19, '#4a6cb2'], [14, '#7f9fdb'], [8, '#93b1e8']]) {
-      const path = town.road;
-      for (let i = 0; i < path.length; i++) {
-      if (path[i][0] < X - 20 || path[i][0] > X + CHUNK + 20 || path[i][1] < Y - 20 || path[i][1] > Y + CHUNK + 20) continue;
-      const d = r + floor(hash(i, r) * 3);
-      x.drawImage(disc(d, color), round(path[i][0] - X - d / 2), round(path[i][1] - Y - d / 2));
+      for (const path of town.roads) for (let i = 0; i < path.length; i++) {
+        if (path[i][0] < X - 20 || path[i][0] > X + CHUNK + 20 || path[i][1] < Y - 20 || path[i][1] > Y + CHUNK + 20) continue;
+        const d = r + floor(hash(i, r) * 3);
+        x.drawImage(disc(d, color), round(path[i][0] - X - d / 2), round(path[i][1] - Y - d / 2));
       }
     }
     const list = [];
@@ -1139,7 +1168,7 @@ function finaleCam(box) {
 }
 /** Where the light of a house is drawn: its place, then for the message its point on the stroke (k from 0 to 1). */
 const lightAt = (h, k) => (h.msg ? [lerp(h.x, h.mx, k * SLIDE), lerp(h.y, h.my, k * SLIDE)] : [h.x, h.y]);
-const SLIDE = 0.85; // not quite on it: still houses, not a line
+const SLIDE = 0.95;
 const SYNC_T = 3; // seconds for the blinking to fall into step
 const BLINK = 2.6; // then seconds for one turn: the message, the rest of the town
 const MESSAGE = 0.6; // share of the turn for the message
