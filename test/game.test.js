@@ -17,21 +17,21 @@ test('game.js can be loaded without a browser', () => {
 
 test('the town gets denser: one house in sight, then three, then five, then more and more', () => {
   const { houses, start } = makeTown();
-  assert.ok(houses.length > 1800 && houses.length < 3000, `${houses.length} houses`);
-  for (const a of houses) for (const b of houses) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 15);
+  assert.ok(houses.length > 700 && houses.length < 1200, `${houses.length} houses`);
+  for (const a of houses) for (const b of houses) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 18);
   const seen = (x) => houses.filter((h) => Math.abs(h.x - x) < 320 && Math.abs(h.y - 40) < 180).length;
   assert.equal(seen(start.x + 60), 1);
-  assert.equal(seen(start.x + 670), 3);
-  assert.equal(seen(start.x + 1230), 5);
-  const way = [-1000, -800, -600, -400, 0].map(seen);
+  assert.equal(seen(start.x + 525), 3);
+  assert.equal(seen(start.x + 945), 5);
+  const way = [-900, -700, -500, -300, 0].map(seen);
   assert.deepEqual(way, [...way].sort((a, b) => a - b));
-  assert.ok(way.at(-1) > 300);
+  assert.ok(way.at(-1) > 180);
   for (const kind of ['mairie', 'eglise', 'ecole', 'pompiers', 'police', 'magasin']) assert.ok(houses.some((h) => h.kind === kind), kind);
 });
 
 test('every part of the message has houses', () => {
   const { houses } = makeTown(), message = houses.filter((h) => h.msg);
-  for (const [x, y] of get('messagePoints')()) assert.ok(message.some((h) => Math.hypot(h.x - x, h.y - y) < 26), `${x | 0}, ${y | 0}`);
+  for (const [x, y] of get('messagePoints')()) assert.ok(message.some((h) => Math.hypot(h.x - x, h.y - y) < 30), `${x | 0}, ${y | 0}`);
 });
 
 test('the sleigh accelerates to its target speed, and skids when it turns', () => {
@@ -89,23 +89,38 @@ test('a message comes at each fifth of the gifts, and the finale at the last', (
   assert.deepEqual(at, [1, 2, 3, 4].map((k) => [Math.ceil((n * k) / 5), k + 1]));
 });
 
-test('the whole course can be flown with 8 directions, in a reasonable time', () => {
+/** Plays by flying to the closest house; the direction changes every `react` seconds. */
+function fly(react, steer) {
   const g = newGame();
   let t = 0;
   while (!g.done && t < 240) {
-    const h = nextHouse(g), a = h ? Math.round(Math.atan2(h.y - g.y, h.x - g.x) / (Math.PI / 4)) * (Math.PI / 4) : g.a;
-    // A human reacts about 7 times a second.
-    for (let i = 0; i < 9; i++) { step(g, Math.round(Math.cos(a)), Math.round(Math.sin(a)), DT); t += DT; }
+    const h = nextHouse(g), a = steer ? steer(t) : h ? Math.round(Math.atan2(h.y - g.y, h.x - g.x) / (Math.PI / 4)) * (Math.PI / 4) : g.a;
+    for (let i = 0; i < react * 60; i++) { step(g, Math.round(Math.cos(a)), Math.round(Math.sin(a)), DT); t += DT; }
   }
-  assert.ok(g.done, `${g.delivered}/${g.town.houses.length} after ${t.toFixed()} s`);
-  assert.ok(t > 60 && t < 180, `${t.toFixed()} s`);
-  console.log(`flown in ${t.toFixed()} s, best combo ${g.best}`);
+  assert.ok(g.done && g.delivered === g.town.houses.length);
+  return t;
+}
+
+test('a game lasts less than a minute, whatever the player does', () => {
+  for (const react of [0.15, 0.25, 0.5]) { const t = fly(react); assert.ok(t > 30 && t < 50, `${t.toFixed()} s`); console.log(`reacting in ${react} s: flown in ${t.toFixed()} s`); }
+  const lost = fly(0.5, (t) => Math.floor(t) * (Math.PI / 4)); // flying in circles, far from the town
+  assert.ok(lost < 58, `${lost.toFixed()} s`);
+});
+
+test('Santa throws all the remaining gifts once most of them are delivered', () => {
+  const g = newGame(), hs = g.town.houses, n = Math.ceil(hs.length * RULES.lastShare);
+  for (const h of hs.slice(0, n)) h.state = 2;
+  g.delivered = n;
+  step(g, 0, 0, DT);
+  assert.ok(g.last && !nextHouse(g));
+  run(g, 0, 0, 6);
+  assert.ok(g.done && g.delivered === hs.length);
 });
 
 test('the reach grows at each level, up to the full one', () => {
   const g = newGame(), n = g.town.houses.length, reachOf = get('reachOf');
   const levels = [0, 0.2, 0.4, 0.6, 0.8, 1].map((k) => { g.delivered = Math.ceil(n * k); return reachOf(g); });
-  assert.deepEqual(levels, [60, 90, 120, 150, 180, 180]);
+  assert.deepEqual(levels, [80, 105, 130, 155, 180, 180]);
 });
 
 test('the blinking falls into step: the message, then the rest of the town', () => {

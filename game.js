@@ -22,8 +22,8 @@ const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = Math.i
 
 // ───────────────────────────── 1. Town ─────────────────────────────
 
-const UNIT = 80; // world pixels per letter unit (an "o" is 2 units high)
-const SUBURB = 350; // how far houses go beyond the message, px
+const UNIT = 66; // world pixels per letter unit (an "o" is 2 units high)
+const SUBURB = 130; // how far houses go beyond the message, px
 
 // The message, hidden in the middle of the town. Baseline at y = 0, y down. A stroke is a list of smooth curves
 // joined by corners: [curve, curve…], a curve is [x, y, x, y…].
@@ -42,7 +42,7 @@ const LINES = [
   { x: 0, y: 6.2, strokes: [
     [[0, 0, 0, -3.6], [0, -3.6, 2.3, 0], [2.3, 0, 2.3, -3.6]], // N
     ring(4.1), // o
-    [[5.58, -3, 5.92, -3]], [[6.48, -3, 6.82, -3]], // ¨
+    [[5.7, -3]], [[6.7, -3]], // ¨
     [eCurve(5.6), [7.35, -0.35, 8.05, -1.4, 8.5, -2.7, 8.35, -3.55, 7.9, -3.5, 7.7, -2.7, 7.7, -1.2, 7.95, -0.2, 8.6, -0.1]], // el
     [[10, 0, 10, -3.6]], // I
     [[11, -3.6, 11.9, -3.5, 12.8, -2.85, 13.1, -1.8, 12.8, -0.75, 11.9, -0.1, 11, 0], [11, 0, 11, -3.6]], // D
@@ -84,7 +84,7 @@ const messagePoints = () => LINES.flatMap((line) => line.strokes.flatMap((curves
 /** Distance between neighbours at a point: tight in the centre, then looser and looser outside. */
 function spacing(x, y) {
   const w = 8.4 * UNIT, h = 5.3 * UNIT, out = hypot(max(0, abs(x) - w), max(0, abs(y) - h)), t = min(1, max(abs(x) / w, abs(y) / h));
-  return 17.5 + 3 * t * t + 125 * (out / SUBURB) ** 1.4;
+  return 24 + 5 * t * t + 45 * (out / SUBURB) ** 1.3;
 }
 
 /** A town scattered at random, always the same one. The player comes from the countryside, on the left. */
@@ -98,22 +98,22 @@ function makeTown() {
   };
   const w = 8.4 * UNIT, h = 5.3 * UNIT, edge = -w - SUBURB;
   // On the way: one house, then three, then five.
-  const start = { x: edge - 1580, y: 40 };
-  for (const [x, y] of [[230, 10], [650, -50], [715, 40], [640, 75], [1185, -70], [1250, 10], [1190, 85], [1315, -45], [1330, 90]]) add(start.x + x, start.y + y);
+  const start = { x: edge - 1270, y: 40 };
+  for (const [x, y] of [[200, 10], [500, -50], [560, 40], [490, 75], [880, -70], [945, 10], [885, 85], [1000, -45], [1010, 90]]) add(start.x + x, start.y + y);
   // Houses of the message first, unevenly along its strokes. The rest of the town then hides them.
-  messagePoints().forEach(([x, y], k) => { const a = x + 11 * (hash(k, 31) - 0.5), b = y + 11 * (hash(k, 32) - 0.5); if (free(a, b, 16.5)) { add(a, b); houses.at(-1).msg = true; } });
+  messagePoints().forEach(([x, y], k) => { const a = x + 11 * (hash(k, 31) - 0.5), b = y + 11 * (hash(k, 32) - 0.5); if (free(a, b, 20)) { add(a, b); houses.at(-1).msg = true; } });
   // Public buildings, few and apart. The town hall is as close to the middle as possible.
   const apart = (x, y) => free(x, y, 23) && houses.every((p) => !p.kind || hypot(p.x - x, p.y - y) > 170);
   for (let k = 0; ; k++) { const x = 6 * sqrt(k) * cos(k * 2.4), y = 6 * sqrt(k) * sin(k * 2.4); if (apart(x, y)) { add(x, y, 'mairie'); break; } }
   const kinds = ['eglise', 'ecole', 'pompiers', 'police', 'magasin', 'magasin'];
-  for (let k = 0, n = 0; k < 900 && n < 24; k++) { const x = (hash(k, 11) * 2 - 1) * w * 1.1, y = (hash(k, 12) * 2 - 1) * h * 1.1; if (apart(x, y)) add(x, y, kinds[n++ % 6]); }
+  for (let k = 0, n = 0; k < 900 && n < 14; k++) { const x = (hash(k, 11) * 2 - 1) * w * 1.1, y = (hash(k, 12) * 2 - 1) * h * 1.1; if (apart(x, y)) add(x, y, kinds[n++ % 6]); }
   // Houses, everywhere there is room for one.
-  for (let k = 0; k < 42000; k++) {
+  for (let k = 0; k < 20000; k++) {
     const far = k % 4 === 3, x = (hash(k, 21) * 2 - 1) * (far ? w + SUBURB : w), y = (hash(k, 22) * 2 - 1) * (far ? h + SUBURB : h);
     if (hypot(max(0, abs(x) - w), max(0, abs(y) - h)) < SUBURB && free(x, y, spacing(x, y))) add(x, y);
   }
   // The road from the countryside; it fades into the town.
-  const road = spline([start.x - 500, 60, start.x, 40, start.x + 400, 55, start.x + 900, 20, edge, 30, -w - 150, 0, -w, 10], 6);
+  const road = spline([start.x - 500, 60, start.x, 40, start.x + 400, 55, start.x + 900, 20, edge, 20, -w, 10], 6);
   const f = { x0: -8 * UNIT, x1: 8 * UNIT, y0: -4.9 * UNIT, y1: 4.9 * UNIT };
   return { houses, road, start, frame: f, box: { x0: start.x + 200, y0: -h - SUBURB, x1: w + SUBURB, y1: h + SUBURB } };
 }
@@ -125,9 +125,11 @@ const RULES = {
   turn: 16, // how fast the reindeer turn, per second
   grip: 9, // how fast the sleigh follows them, per second: lower skids more
   grace: 0.5, // seconds without a direction before the combo ends
-  reachStart: 60, // Santa throws a gift to every house within this distance, at level 1
+  reachStart: 80, // Santa throws a gift to every house within this distance, at level 1
   reach: 180, // the same at level 5; it grows at each level
   fall: 0.5, // seconds for a gift to reach its house
+  lastShare: 0.85, // once this share of the gifts is delivered, Santa throws all the others at once: no hunt for the last houses
+  lastTime: 50, // and at this time anyway, seconds: a game lasts less than a minute
 };
 const FIFTHS = 5; // a level is a fifth of the gifts: each brings a message, a longer reach, more effects and more music
 /** How many fifths of the gifts are delivered. */
@@ -141,7 +143,7 @@ function newGame() {
   return {
     town, x: town.start.x, y: town.start.y, vx: 0, vy: 0, a: 0, drift: 0,
     idle: 0, combo: 0, best: 0, time: 0, moved: false, delivered: 0,
-    gifts: [], hearts: [], events: [], throwT: 0, done: false,
+    gifts: [], hearts: [], events: [], throwT: 0, last: false, done: false,
   };
 }
 
@@ -189,6 +191,11 @@ function step(g, ix, iy, dt) {
       g.gifts.push({ h, x: g.x, y: g.y, t: -min(0.5, waiting * 0.025) / RULES.fall }); // one after the other
     }
   }
+  if (!g.last && (g.delivered >= g.town.houses.length * RULES.lastShare || g.time > RULES.lastTime)) {
+    g.last = true;
+    g.events.push({ e: 'last' });
+    for (const h of g.town.houses) if (!h.state) { h.state = 1; g.gifts.push({ h, x: g.x, y: g.y, t: -(0.1 + hypot(h.x - g.x, h.y - g.y) / 900) / RULES.fall }); } // like a wave, the closest first
+  }
   g.gifts = g.gifts.filter((p) => {
     const before = p.t;
     p.t += dt / RULES.fall;
@@ -197,7 +204,7 @@ function step(g, ix, iy, dt) {
     if (p.t < 1) return true;
     const fifth = fifthOf(g);
     p.h.state = 2; g.delivered++;
-    if (fifthOf(g) > fifth && fifthOf(g) < FIFTHS) g.events.push({ e: 'tier', tier: tierOf(g) }); // the last one is the finale
+    if (fifthOf(g) > fifth && fifthOf(g) < FIFTHS && !g.last) g.events.push({ e: 'tier', tier: tierOf(g) }); // the last one is the finale
     g.hearts.push({ x: p.h.x, y: p.h.y, t: 0, far: 1 });
     g.events.push({ e: 'land', h: p.h });
     return false;
@@ -205,7 +212,7 @@ function step(g, ix, iy, dt) {
   g.hearts = g.hearts.filter((p) => {
     p.t += dt;
     if (p.t < 0.22) { p.y -= 60 * dt; return true; }
-    const dx = g.x - p.x, dy = g.y - p.y, d = hypot(dx, dy), v = (speed + 160 + 900 * (p.t - 0.22)) * dt;
+    const dx = g.x - p.x, dy = g.y - p.y, d = hypot(dx, dy), v = (speed + 160 + (g.last ? 2600 : 900) * (p.t - 0.22)) * dt;
     p.far = min(1, d / reach);
     if (d > v + 8) { p.x += (dx / d) * v; p.y += (dy / d) * v; return true; }
     g.combo++; g.best = max(g.best, g.combo);
@@ -351,6 +358,7 @@ const sfx = {
   land(g) { const t = this.now(), n = floor(g.combo / 6) % 15, m = 72 + snd.key + PENTA[n % 5] + 12 * floor(n / 10); tone('p25', hz(m), t, 0.07, 0.09); tone('p25', hz(m + 7), t + 0.04, 0.1, 0.09); },
   heart() { const t = this.now(); tone('p12', 620, t, 0.09, 0.06, { to: 1560 }); },
   tier(g, e) { const t = this.now(); [0, 4, 7, 12, 16, 19].forEach((m, i) => tone('p25', hz(60 + snd.key + e.tier * 2 + m), t + i * 0.035, 0.12, 0.17)); noise(t, 0.5, 0.35, 500, { type: 'bandpass', to: 6000 }); tone('sine', 120, t, 0.35, 0.6, { to: 34 }); },
+  last() { this.start(); },
   drift() { noise(this.now(), 0.2, 0.09, 1800, { type: 'bandpass', to: 700 }); },
   done() { const t = this.now(); [72, 76, 79, 84].forEach((m, i) => tone('p25', hz(m + snd.key), t + i * 0.09, i === 3 ? 0.6 : 0.1, 0.2)); },
   shoot() { tone('p12', 300, this.now(), 0.35, 0.05, { to: 1500 }); },
@@ -1030,13 +1038,15 @@ const gameScene = {
     if (e.e === 'land') {
       this.scenery.light(e.h);
       if (this.lit.length < 40 * quality) this.lit.push({ x: e.h.x, y: e.h.y, h: e.h, t: 0 });
-      for (let i = 0; i < (g.gifts.length > 25 ? 1 : 3); i++) emit(BIT, e.h.x, e.h.y - 5, rnd(50, -50), rnd(-20, -70), rnd(0.5, 0.25), 1, ['#ffe25a', '#ffffff', '#ff9a5a'][i]);
+      for (let i = 0; i < (g.last ? 0 : g.gifts.length > 25 ? 1 : 3); i++) emit(BIT, e.h.x, e.h.y - 5, rnd(50, -50), rnd(-20, -70), rnd(0.5, 0.25), 1, ['#ffe25a', '#ffffff', '#ff9a5a'][i]);
     } else if (e.e === 'heart') {
       this.pop = min(1, this.pop + 0.35);
       for (let i = 0; i < 2; i++) { const a = rnd(TAU); emit(i % 2 ? BIT : SPARK, g.x, g.y, g.vx * 0.8 + cos(a) * rnd(150, 60), g.vy * 0.8 + sin(a) * rnd(150, 60), rnd(0.4, 0.2), 2, i % 2 ? '#ff4f70' : '#ffd0d8'); }
     } else if (e.e === 'tier') {
       this.shake = 5; this.flash = 1; this.say(TIER_TEXT[e.tier], TIER_COLS[e.tier], `NIVEAU ${e.tier} : TU LANCES PLUS LOIN`);
       for (let i = 0; i < 36; i++) { const a = (i / 36) * TAU; emit(i % 3 ? SPARK : FLAME, g.x, g.y, g.vx + cos(a) * 230, g.vy + sin(a) * 200, rnd(0.6, 0.35), i % 3 ? 3 : 10, i % 3 ? '#fff2a0' : 0); }
+    } else if (e.e === 'last') {
+      this.shake = 6; this.flash = 1; this.say('BOUQUET FINAL !', GOLD, 'TOUS LES CADEAUX RESTANTS !');
     } else if (e.e === 'done') setScene(finaleScene, this);
   },
   draw() {
@@ -1364,7 +1374,7 @@ function start(el) {
   requestAnimationFrame(frame);
   // Prepare the sprites of the flight while the title is shown.
   let i = 0;
-  const warm = () => { const a = ((i >> 3) / ANGLES) * TAU; if (i % 8 < 4) deerSprite(a, i % 4); else if (i % 8 < 6) sleighSprite(a, i % 2 > 0); else if (i % 8 === 6) deerSprite(a, 0, GHOST); else sleighSprite(a, false, GHOST); if (i < 60) text(String(i % 10), comboStyle(floor(i / 10))); else if (i < 66) bigWord(TIER_TEXT[i - 60] || "C'EST PARTI !", i > 61 ? TIER_COLS[i - 60] : GOLD);
+  const warm = () => { const a = ((i >> 3) / ANGLES) * TAU; if (i % 8 < 4) deerSprite(a, i % 4); else if (i % 8 < 6) sleighSprite(a, i % 2 > 0); else if (i % 8 === 6) deerSprite(a, 0, GHOST); else sleighSprite(a, false, GHOST); if (i < 60) text(String(i % 10), comboStyle(floor(i / 10))); else if (i < 66) bigWord(TIER_TEXT[i - 60] || ["C'EST PARTI !", 'BOUQUET FINAL !'][i - 60], i > 61 ? TIER_COLS[i - 60] : GOLD);
     if (++i < ANGLES * 8) setTimeout(warm, 8); };
   setTimeout(warm, 300);
   setTimeout(prepareGame, 200);
