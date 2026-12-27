@@ -84,7 +84,7 @@ const messageCurves = () => LINES.flatMap((line) => line.strokes.flatMap((curves
 
 /** The places: a city in the middle, then towns, villages and hamlets, smaller and smaller, with fields between. */
 function makePlaces(w, h) {
-  const places = [{ x: 0, y: -10, r: 185 }];
+  const places = [{ x: 0, y: -10, r: 185 }, { x: -w - 70, y: 30, r: 46 }]; // the city, and the small village where the game starts
   for (let k = 0; k < 6000; k++) {
     const x = (hash(k, 41) * 2 - 1) * (w + 50), y = (hash(k, 42) * 2 - 1) * (h + 50), far = min(1, hypot(x / w, y / h));
     // The large ones first, then smaller ones where there is still room.
@@ -123,7 +123,7 @@ function makeTown() {
   return { ...townPlan, houses: townPlan.houses.map((h) => ({ ...h })) };
 }
 function planTown() {
-  const w = 8.2 * UNIT, h = 5 * UNIT, edge = -w - 110, places = makePlaces(w, h);
+  const w = 8.2 * UNIT, h = 5 * UNIT, places = makePlaces(w, h);
   let houses, grid, paved = new Set();
   const cell = 64, add = (x, y, kind = '') => { const p = { i: houses.length, x: round(x), y: round(y), kind, state: 0, msg: false }, k = floor(x / cell) * 4096 + floor(y / cell); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(p); houses.push(p); };
   const free = (x, y, d) => {
@@ -166,12 +166,11 @@ function planTown() {
     end();
   });
   const links = makeRoads(places, lanes), roads = [...lanes, ...links];
-  // The road from the countryside to the closest village; on the way, one house, then three, then five.
-  const start = { x: edge - 1270, y: 40 }, gate = places.reduce((a, b) => (hypot(b.x - edge, b.y - 20) < hypot(a.x - edge, a.y - 20) ? b : a));
-  roads.push(spline([start.x - 500, 60, start.x, 40, start.x + 400, 55, start.x + 900, 25, edge - 60, 30, gate.x, gate.y], 6));
+  // The player comes from the countryside, by the road to the first village.
+  const gate = places[1], start = { x: gate.x - gate.r - 105, y: gate.y };
+  roads.push(spline([start.x - 700, 70, start.x - 300, 10, start.x, 40, gate.x, gate.y], 6));
   for (const road of roads) for (const [x, y] of road) for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (i * i + j * j < 4) paved.add((floor(x / 7) + i) * 4096 + floor(y / 7) + j);
   build(); // again, now that the streets are known
-  for (const [x, y] of [[200, -28], [500, -34], [570, -30], [530, 62], [880, -58], [950, -40], [885, 45], [1000, -62], [1010, 48]]) add(start.x + x, start.y + y);
   curves.forEach((c, i) => stops[i].forEach((at, n) => {
     if (dark(c[at])) for (let k = 0; k < 40; k++) { // near the stroke, not on it; a little further if a road is in the way
       const a = hash(k + n * 20, i + 91) * TAU, d = (c.length > 1 ? 4 : 0) + k * 0.4 + 6 * hash(k + n * 20, i + 92), x = c[at][0] + cos(a) * d, y = c[at][1] + sin(a) * d;
@@ -201,16 +200,17 @@ const RULES = {
   turn: 16, // how fast the reindeer turn, per second
   grip: 9, // how fast the sleigh follows them, per second: lower skids more
   grace: 0.5, // seconds without a direction before the combo ends
-  reachStart: 80, // Santa throws a gift to every house within this distance, at level 1
-  reach: 180, // the same at level 5; it grows at each level
+  reach: 180, // Santa throws gifts to the houses within this distance
+  volley: 100, // gifts thrown at once, at most; one at first, then as many as hearts received
   fall: BEAT, // seconds for a gift to reach its house: thrown on a beat, it lands on the next
   lastShare: 0.85, // once this share of the gifts is delivered, Santa throws all the others at once: no hunt for the last houses
   lastTime: 45, // and at this time anyway, seconds: a game lasts less than a minute
 };
-const FIFTHS = 5; // a level is a fifth of the gifts: each brings a message, a longer reach, more effects and more music
+const FIFTHS = 5; // a level is a fifth of the gifts: each brings a message, more effects and more music
 /** How many fifths of the gifts are delivered. */
 const fifthOf = (g) => floor((g.delivered * FIFTHS) / g.town.houses.length);
-const reachOf = (g) => lerp(RULES.reachStart, RULES.reach, min(FIFTHS - 1, fifthOf(g)) / (FIFTHS - 1));
+/** How many gifts Santa can throw at once. */
+const volleyOf = (g) => clamp(g.love, 1, RULES.volley);
 /** Effects around the sleigh: 0 snow, 2 sparks, 3 flames, 4 halo, 5 rainbow for the last fifth. */
 const tierOf = (g) => { const f = fifthOf(g); return f ? min(5, f + 1) : 0; };
 
@@ -218,7 +218,7 @@ function newGame() {
   const town = makeTown();
   return {
     town, x: town.start.x, y: town.start.y, vx: 0, vy: 0, a: 0, drift: 0,
-    idle: 0, combo: 0, best: 0, time: 0, moved: false, delivered: 0,
+    idle: 0, love: 0, combo: 0, best: 0, time: 0, moved: false, delivered: 0,
     gifts: [], hearts: [], events: [], throwT: 0, beat: 0, clock: 0, quiet: 0, last: false, done: false,
   };
 }
@@ -259,18 +259,19 @@ function step(g, ix, iy, dt, beat = g.clock / BEAT) {
   g.drift = speed > 30 ? angDiff(g.a, atan2(g.vy, g.vx)) : 0;
   g.throwT = max(0, g.throwT - dt);
 
-  const reach = reachOf(g);
-  // Gifts leave in volleys, on the beat: one for each house within reach, none if there is no house.
+  const { reach } = RULES;
+  // Gifts leave in volleys, on the beat: to the houses within reach, none if there is no house.
   g.quiet += dt;
   if (floor(beat) !== g.beat || g.quiet > 2 * BEAT) { // never wait longer, should the sound stall
     g.beat = floor(beat); g.quiet = 0;
     let n = 0;
     const send = (h, t) => { h.state = 1; g.gifts.push({ h, x: g.x, y: g.y, t }); n++; };
-    for (const h of g.town.houses) if (!h.state && abs(h.x - g.x) < reach && hypot(h.x - g.x, h.y - g.y) < reach) send(h, 0);
+    const dist = (h) => hypot(h.x - g.x, h.y - g.y), waiting = () => g.town.houses.filter((h) => !h.state).map((h) => [dist(h), h]).sort((a, b) => a[0] - b[0]);
+    waiting().filter(([d]) => d < reach).slice(0, volleyOf(g)).forEach(([, h]) => send(h, 0)); // the closest first
     if (!g.last && (g.delivered >= g.town.houses.length * RULES.lastShare || g.time > RULES.lastTime)) {
       g.last = true;
       g.events.push({ e: 'last' });
-      for (const h of g.town.houses) if (!h.state) send(h, -floor(hypot(h.x - g.x, h.y - g.y) / 320)); // ring after ring, one per beat
+      waiting().forEach(([d, h], i) => send(h, -max(floor(d / 320), floor(i / RULES.volley)))); // ring after ring, one per beat
     }
     if (n) { g.throwT = 0.2; g.events.push({ e: 'throw', n }); }
   }
@@ -293,7 +294,7 @@ function step(g, ix, iy, dt, beat = g.clock / BEAT) {
     const dx = g.x - p.x, dy = g.y - p.y, d = hypot(dx, dy), v = (speed + 160 + (g.last ? 2600 : 900) * (p.t - 0.22)) * dt;
     p.far = min(1, d / reach);
     if (d > v + 8) { p.x += (dx / d) * v; p.y += (dy / d) * v; return true; }
-    g.combo++; g.best = max(g.best, g.combo);
+    g.love++; g.combo++; g.best = max(g.best, g.combo);
     g.events.push({ e: 'heart', dx: dx / (d || 1), dy: dy / (d || 1) });
     return false;
   });
@@ -1005,7 +1006,7 @@ const gameScene = {
     prepareGame();
     const g = (this.g = prepared.g);
     this.scenery = prepared.scenery; prepared = null;
-    this.lit = []; this.aim = null; this.goal = null; this.reach = RULES.reachStart; this.frame = 0;
+    this.lit = []; this.aim = null; this.goal = null; this.frame = 0;
     this.rig = newRig(); this.cam = { x: g.x + 60, y: g.y, z: 1 }; this.off = { x: 60, y: 0 };
     this.t = 0; this.shake = 0; this.flash = 0; this.pop = 0; this.words = []; this.ghosts = []; this.ghostT = 0; this.run = 0; this.lastDrift = 0;
     snd.energy = 0; parts = [];
@@ -1034,7 +1035,6 @@ const gameScene = {
     for (const h of this.lit) h.t += dt * 2.5;
     this.lit = this.lit.filter((h) => h.t < 1);
     if (++this.frame % 4 === 0) this.scenery.flush();
-    this.reach += (reachOf(g) - this.reach) * (1 - exp(-dt * 4));
     // The arrow glides from house to house; it changes its mind only for a clearly closer one.
     const dist = (h) => hypot(h.x - g.x, h.y - g.y);
     if (!this.goal || this.goal.state) this.goal = nextHouse(g);
@@ -1072,7 +1072,7 @@ const gameScene = {
       this.pop = min(1, this.pop + 0.35);
       for (let i = 0; i < 2; i++) { const a = rnd(TAU); emit(i % 2 ? BIT : SPARK, g.x, g.y, g.vx * 0.8 + cos(a) * rnd(150, 60), g.vy * 0.8 + sin(a) * rnd(150, 60), rnd(0.4, 0.2), 2, i % 2 ? '#ff4f70' : '#ffd0d8'); }
     } else if (e.e === 'tier') {
-      this.shake = 5; this.flash = 1; this.say(TIER_TEXT[e.tier], TIER_COLS[e.tier], `NIVEAU ${e.tier} : TU LANCES PLUS LOIN`);
+      this.shake = 5; this.flash = 1; this.say(TIER_TEXT[e.tier], TIER_COLS[e.tier], `NIVEAU ${e.tier}`);
       for (let i = 0; i < 36; i++) { const a = (i / 36) * TAU; emit(i % 3 ? SPARK : FLAME, g.x, g.y, g.vx + cos(a) * 230, g.vy + sin(a) * 200, rnd(0.6, 0.35), i % 3 ? 3 : 10, i % 3 ? '#fff2a0' : 0); }
     } else if (e.e === 'last') {
       this.shake = 6; this.flash = 1; this.say('BOUQUET FINAL !', GOLD, 'TOUS LES CADEAUX RESTANTS !');
@@ -1084,7 +1084,7 @@ const gameScene = {
     drawWorld(this.scenery, cam);
     this.below(cam);
     ctx.globalAlpha = tuning && !tuning.hidden ? 1 : 0.2 + 0.35 * (1 - (beatNow() % 1)) ** 2 + 0.4 * this.flash; ctx.strokeStyle = '#ffe9a0'; ctx.lineWidth = 1 + this.flash * 2; // how far Santa throws
-    ctx.beginPath(); ctx.arc(sx(g.x, cam), sy(g.y, cam), this.reach, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(sx(g.x, cam), sy(g.y, cam), RULES.reach, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
     const x = sx(g.x, cam), y = sy(g.y, cam) + round(sin(this.t * 4) * 1.5);
     ctx.globalAlpha = 0.3; // shadow on the snow
     for (const p of rigParts(this.rig, x + SHADE.x, y + SHADE.y, 0.6)) { const r = p.deer ? 4 : 8; ctx.fillStyle = '#0f1a4a'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.62, 0, 0, TAU); ctx.fill(); }
@@ -1105,7 +1105,7 @@ const gameScene = {
     for (let i = 0; i < g.hearts.length; i += hs) { const p = g.hearts[i]; put(heartSprite(), sx(p.x, cam), sy(p.y, cam), 0.5, 0.5, 1.05 - 0.5 * p.far); }
     drawParts([SPARK, BIT], cam);
     drawFlakes(cam.x, cam.y);
-    if (this.aim && !g.done && hypot(this.goal ? this.goal.x - g.x : 0, this.goal ? this.goal.y - g.y : 0) > reachOf(g) + 25) this.pointer(this.aim, cam, x, y);
+    if (this.aim && !g.done && hypot(this.goal ? this.goal.x - g.x : 0, this.goal ? this.goal.y - g.y : 0) > RULES.reach + 25) this.pointer(this.aim, cam, x, y);
     if (this.flash > 0 && !calm) { ctx.globalAlpha = this.flash * 0.35; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
     this.hud(tier);
     if (this.t < 0.6) iris(x, y, ease(this.t / 0.6) * hypot(W, H));
@@ -1153,6 +1153,7 @@ const gameScene = {
       if (on) { ctx.fillStyle = '#fff'; ctx.fillRect(bx + 3, y, 2, 1); }
     }
     put(heartSprite(), bx + 6, by + n * bh + 10, 0.5, 0.5, 1 + this.pop * 0.5);
+    digits(`x${volleyOf(g)}`, bx + 14, by + n * bh + 4, { cols: volleyOf(g) === RULES.volley ? GOLD : ['#fff'] }); // gifts at once
     if (g.combo > 1) {
       const c = TIER_COLS[tier];
       digits(String(g.combo), W - 8, 30 - round(this.pop * 3), comboStyle(tier), true);
@@ -1333,7 +1334,7 @@ function toggleMute() { snd.muted = !snd.muted; if (snd.ac) snd.master.gain.valu
 
 /** Hidden panel to tune the game while playing: key R, or #reglages in the address (for phones). */
 let tuning = null;
-const SLIDERS = [['reachStart', 'Rayon au début', 20, 250], ['reach', 'Rayon à la fin', 20, 250], ['speed', 'Vitesse', 60, 400]];
+const SLIDERS = [['reach', "Rayon d'envoi", 20, 250], ['volley', 'Cadeaux à la fois, au plus', 1, 200], ['speed', 'Vitesse', 60, 400]];
 function toggleTuning() {
   if (tuning) { tuning.hidden = !tuning.hidden; return; }
   const initial = { ...RULES }, make = (tag, props, parent) => { const el = Object.assign(document.createElement(tag), props); parent.append(el); return el; };

@@ -15,12 +15,13 @@ test('game.js can be loaded without a browser', () => {
   assert.equal(get('TITLE'), 'Joyeux Noël');
 });
 
-test('the player meets one house, then three, then five, then a network of places of all sizes', () => {
+test('the game starts close to a small village, in a network of places of all sizes', () => {
   const { houses, places, start } = makeTown();
   assert.ok(houses.length > 500 && houses.length < 900, `${houses.length} houses`);
   for (const a of houses) for (const b of houses) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 18);
-  const seen = (x) => houses.filter((h) => Math.abs(h.x - x) < 320 && Math.abs(h.y - 40) < 180).length;
-  assert.deepEqual([60, 525, 945].map((d) => seen(start.x + d)), [1, 3, 5]);
+  const from = houses.map((h) => Math.hypot(h.x - start.x, h.y - start.y)).sort((a, b) => a - b), village = houses.filter((h) => Math.hypot(h.x - places[1].x, h.y - places[1].y) < places[1].r + 5);
+  assert.ok(from[0] > 60 && from[0] < 180, `first house at ${from[0].toFixed()} px`);
+  assert.ok(village.length >= 5 && village.length <= 14, `${village.length} houses in the first village`);
   const sizes = places.map((p) => houses.filter((h) => Math.hypot(h.x - p.x, h.y - p.y) < p.r + 5).length).sort((a, b) => b - a);
   assert.ok(sizes[0] > 60 && sizes.some((n) => n > 20 && n < 50) && sizes.at(-1) > 0 && sizes.at(-1) < 9, `${sizes}`);
   for (const kind of ['mairie', 'eglise', 'ecole', 'pompiers', 'police', 'magasin']) assert.ok(houses.some((h) => h.kind === kind), kind);
@@ -77,17 +78,16 @@ test('turning is quick: a missed house can be fetched', () => {
 });
 
 test('a house nearby gets a gift, then its heart joins the combo', () => {
-  const g = newGame(), h = g.town.houses[0];
-  g.x = h.x - 50; g.y = h.y;
-  const seen = [];
-  for (let t = 0; t < 2; t += DT) { step(g, 0, 0, DT); seen.push(...g.events.splice(0).map((e) => e.e)); if (seen.includes('heart')) break; }
+  const g = newGame(), seen = [];
+
+  for (let t = 0; t < 3 && !seen.includes('heart'); t += DT) { step(g, 0, 0, DT); seen.push(...g.events.splice(0).map((e) => e.e)); }
   assert.deepEqual(['throw', 'land', 'heart'].map((e) => seen.includes(e)), [true, true, true]);
-  assert.ok(g.combo > 0 && h.state === 2);
+  assert.ok(g.combo > 0 && g.love > 0 && g.town.houses.some((h) => h.state === 2));
 });
 
 test('gifts leave in volleys on the beat of the music, and only if a house is within reach', () => {
   const g = newGame(), volleys = [];
-  g.x = -300; g.y = 0;
+  g.x = -300; g.y = 0; g.love = 50;
   for (let i = 0; i < 180; i++) { step(g, 1, 0, DT, i / 20); for (const e of g.events.splice(0)) if (e.e === 'throw') volleys.push([i, e.n]); } // 3 beats a second
   assert.ok(volleys.length > 5 && volleys.every(([i]) => i % 20 === 0), 'on the beat');
   assert.ok(Math.max(...volleys.map(([, n]) => n)) > 5, 'many at once');
@@ -99,7 +99,7 @@ test('gifts leave in volleys on the beat of the music, and only if a house is wi
 
 test('the combo lasts while a direction is held, and half a second more', () => {
   const g = newGame();
-  g.y = -700; g.combo = 7; // away from the houses
+  g.y = -900; g.combo = 7; // away from the houses
   run(g, -1, 0, 1);
   run(g, 0, 0, 0.45);
   assert.equal(g.combo, 7);
@@ -129,7 +129,7 @@ function fly(react, steer) {
 }
 
 test('a game lasts less than a minute, whatever the player does', () => {
-  for (const react of [0.15, 0.25, 0.5]) { const t = fly(react); assert.ok(t > 30 && t < 50, `${t.toFixed()} s`); console.log(`reacting in ${react} s: flown in ${t.toFixed()} s`); }
+  for (const react of [0.15, 0.25, 0.5]) { const t = fly(react); assert.ok(t > 18 && t < 45, `${t.toFixed()} s`); console.log(`reacting in ${react} s: flown in ${t.toFixed()} s`); }
   const lost = fly(0.5, (t) => Math.floor(t) * (Math.PI / 4)); // flying in circles, far from the town
   assert.ok(lost < 53, `${lost.toFixed()} s`);
 });
@@ -144,10 +144,17 @@ test('Santa throws all the remaining gifts once most of them are delivered', () 
   assert.ok(g.done && g.delivered === hs.length);
 });
 
-test('the reach grows at each level, up to the full one', () => {
-  const g = newGame(), n = g.town.houses.length, reachOf = get('reachOf');
-  const levels = [0, 0.2, 0.4, 0.6, 0.8, 1].map((k) => { g.delivered = Math.ceil(n * k); return reachOf(g); });
-  assert.deepEqual(levels, [80, 105, 130, 155, 180, 180]);
+test('one gift at a time at first, then as many as hearts received, up to 100', () => {
+  const g = newGame(), sent = () => { const out = []; for (let i = 0; i < 25; i++) { step(g, 0, 0, DT); out.push(...g.events.splice(0).filter((e) => e.e === 'throw').map((e) => e.n)); } return out[0]; };
+  g.x = 0; g.y = 0; // over the city
+  assert.equal(sent(), 1);
+  g.love = 7;
+  assert.equal(sent(), 7);
+  g.love = 5000;
+  assert.ok(sent() <= 100);
+  assert.equal(get('volleyOf')(g), 100);
+  run(g, 0, 0, 2);
+  assert.ok(g.town.houses.every((h) => h.state || Math.hypot(h.x, h.y) >= RULES.reach), 'the full reach from the start');
 });
 
 test('the blinking falls into step: the message, then the rest of the town', () => {
