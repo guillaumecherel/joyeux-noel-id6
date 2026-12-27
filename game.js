@@ -94,7 +94,7 @@ function makeTown() {
   const add = (x, y, kind = '') => { const h = { i: houses.length, x: round(x), y: round(y), kind, state: 0, msg: false }, k = floor(x / cell) * 4096 + floor(y / cell); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(h); houses.push(h); };
   const free = (x, y, d) => {
     const a = floor((x - d) / cell), b = floor((x + d) / cell), c = floor((y - d) / cell), e = floor((y + d) / cell);
-    for (let i = a; i <= b; i++) for (let j = c; j <= e; j++) for (const h of grid.get(i * 4096 + j) || []) { const m = h.kind ? max(d, 23) : d; if ((h.x - x) ** 2 + (h.y - y) ** 2 < m * m) return false; }
+    for (let i = a; i <= b; i++) for (let j = c; j <= e; j++) for (const h of grid.get(i * 4096 + j) || []) { const m = h.kind ? max(d, 28) : d; if ((h.x - x) ** 2 + (h.y - y) ** 2 < m * m) return false; }
     return true;
   };
   const w = 8.4 * UNIT, h = 5.3 * UNIT, edge = -w - SUBURB;
@@ -102,7 +102,7 @@ function makeTown() {
   const start = { x: edge - 1270, y: 40 };
   for (const [x, y] of [[200, 10], [500, -50], [560, 40], [490, 75], [880, -70], [945, 10], [885, 85], [1000, -45], [1010, 90]]) add(start.x + x, start.y + y);
   // Public buildings, few and apart. The town hall is as close to the middle as possible.
-  const apart = (x, y) => free(x, y, 23) && houses.every((p) => !p.kind || hypot(p.x - x, p.y - y) > 170);
+  const apart = (x, y) => free(x, y, 28) && houses.every((p) => !p.kind || hypot(p.x - x, p.y - y) > 170);
   for (let k = 0; ; k++) { const x = 6 * sqrt(k) * cos(k * 2.4), y = 6 * sqrt(k) * sin(k * 2.4); if (apart(x, y)) { add(x, y, 'mairie'); break; } }
   const kinds = ['eglise', 'ecole', 'pompiers', 'police', 'magasin', 'magasin'];
   for (let k = 0, n = 0; k < 900 && n < 14; k++) { const x = (hash(k, 11) * 2 - 1) * w * 1.1, y = (hash(k, 12) * 2 - 1) * h * 1.1; if (apart(x, y)) add(x, y, kinds[n++ % 6]); }
@@ -471,131 +471,135 @@ const GOLD = ['#fffbd0', '#ffe25a', '#ffb52e', '#ff7a2e'];
 const ICE = ['#ffffff', '#d8f4ff', '#8fd8ff', '#4a9cff'];
 const FIRE = ['#fff6b0', '#ffc83a', '#ff6a2e', '#e8204e'];
 
-// Small 3D renderer: ellipsoids and boxes, flat tones, dark outline. One model gives every angle of a sprite,
-// at any size. Model axes: x forward, y sideways, z up.
-const RAMP = {
-  red: ['#6b0f38', '#b3173f', '#ec3144', '#ff7f6b'], white: ['#7486c4', '#b4c6ee', '#e8f1ff', '#ffffff'],
-  skin: ['#a8553f', '#e8946e', '#ffc9a0', '#ffe4c8'], pink: ['#c84a5e', '#f07a80', '#ff9a94', '#ffc0b4'],
-  gold: ['#8a4a12', '#d98a1c', '#ffcb3a', '#fff2a0'], brown: ['#4a2230', '#7d4434', '#b46e42', '#dca068'],
-  cream: ['#7d5a48', '#b88e64', '#e8c890', '#fff0c8'], dark: ['#140c24', '#241a3a', '#3a3054', '#6a5f8a'],
-  green: ['#0f4a44', '#1a7a4a', '#37b35a', '#8be37a'], sack: ['#5a3320', '#94602c', '#c98f44', '#eec274'],
-  nose: ['#c01030', '#ff2a3a', '#ff4a4a', '#ffc0b0'],
-};
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-const RAMP_RGB = Object.fromEntries(Object.entries(RAMP).map(([k, v]) => [k, v.map(rgb)]));
-const El = (x, y, z, rx, ry, rz, col) => ({ x, y, z, rx, ry, rz, col, yaw: 0 });
-const Sp = (x, y, z, r, col) => El(x, y, z, r, r, r, col);
-const Bx = (...a) => ({ ...El(...a), box: true });
-const chain = (a, b, r0, r1, n, col) => Array.from({ length: n }, (_, i) => { const t = i / (n - 1); return Sp(lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(r0, r1, t), col); });
-const place = (prims, dx, dy, dz, yaw = 0) => prims.map((p) => ({ ...p, x: dx + p.x * cos(yaw) - p.y * sin(yaw), y: dy + p.x * sin(yaw) + p.y * cos(yaw), z: p.z + dz, yaw: p.yaw + yaw }));
-const LIGHT = [-0.48, 0.36, 0.8];
 
-function render3d(prims, w, h, ox, oy, scale, yaw, elev, tint) {
-  const n = w * h, depth = new Float32Array(n).fill(1e9), id = new Int16Array(n).fill(-1), tone_ = new Uint8Array(n);
-  const sE = sin(elev), cE = cos(elev), c = cos(yaw), s = sin(yaw), dither = scale > 2 ? 0.09 : 0;
-  prims.forEach((p, k) => {
-    const X = p.x * c - p.y * s, Y = p.x * s + p.y * c, V = Y * sE - p.z * cE, D = -Y * cE - p.z * sE;
-    const R = p.box ? hypot(p.rx, p.ry, p.rz) : max(p.rx, p.ry, p.rz), ct = cos(yaw + p.yaw), st = sin(yaw + p.yaw);
-    const qx = (-cE * st) / p.rx, qy = (-cE * ct) / p.ry, qz = -sE / p.rz, qq = qx * qx + qy * qy + qz * qz;
-    for (let py = max(0, floor(oy + (V - R) * scale)); py <= min(h - 1, ceil(oy + (V + R) * scale)); py++) {
-      for (let px = max(0, floor(ox + (X - R) * scale)); px <= min(w - 1, ceil(ox + (X + R) * scale)); px++) {
-        const du = (px + 0.5 - ox) / scale - X, dv = (py + 0.5 - oy) / scale - V, wy = dv * sE;
-        const ax = (du * ct + wy * st) / p.rx, ay = (-du * st + wy * ct) / p.ry, az = (-dv * cE) / p.rz;
-        let t, nx, ny, nz;
-        if (p.box) {
-          let t0 = -1e9, t1 = 1e9, axis = 0;
-          [[ax, qx], [ay, qy], [az, qz]].forEach(([a, q], i) => {
-            if (abs(q) < 1e-6) { if (abs(a) > 1) t0 = 1e9; return; }
-            const lo = (-Math.sign(q) - a) / q, hi = (Math.sign(q) - a) / q;
-            if (lo > t0) { t0 = lo; axis = i; }
-            t1 = min(t1, hi);
-          });
-          if (t0 > t1) continue;
-          t = t0; nx = axis === 0 ? -Math.sign(qx) : 0; ny = axis === 1 ? -Math.sign(qy) : 0; nz = axis === 2 ? 1 : 0;
-        } else {
-          const B = ax * qx + ay * qy + az * qz, disc = B * B - qq * (ax * ax + ay * ay + az * az - 1);
-          if (disc < 0) continue;
-          t = (-B - sqrt(disc)) / qq;
-          nx = (ax + t * qx) / p.rx; ny = (ay + t * qy) / p.ry; nz = (az + t * qz) / p.rz;
-          const l = hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
-        }
-        const i = py * w + px;
-        if (D + t >= depth[i]) continue;
-        depth[i] = D + t; id[i] = k;
-        const lit = (nx * ct - ny * st) * LIGHT[0] + (nx * st + ny * ct) * LIGHT[1] + nz * LIGHT[2] + ((px + py) % 2 ? dither : -dither);
-        tone_[i] = lit > 0.86 ? 3 : lit > 0.3 ? 2 : lit > -0.25 ? 1 : 0;
-      }
+// Pixel art, drawn by hand: one letter per pixel. The dark outline is added by outlined().
+const INKS = {
+  k: INK, R: '#e8283c', r: '#a5173a', o: '#ff7a66', W: '#ffffff', w: '#b9cdf2', H: '#dfe9fb', h: '#8fa6d8', s: '#ffcba0', S: '#e8946e', p: '#ff8f8a',
+  y: '#ffcb3a', Y: '#c07a1c', b: '#a8683c', B: '#70412c', e: '#f0d8a8', E: '#c09a68', g: '#37b35a', G: '#1a7a4a', n: '#241a3a', N: '#5a5080', t: '#c98f44', T: '#8a5a28',
+};
+const art = (rows, extra = {}) => { const pal = { ...INKS, ...extra }, w = max(...rows.map((r) => r.length)); return rows.map((r) => Array.from({ length: w }, (_, i) => pal[r[i]] || null)); };
+const grid = (w, h) => Array.from({ length: h }, () => Array(w).fill(null));
+/** Puts a drawing on another one. */
+function stamp(to, g, x, y) { g.forEach((row, j) => row.forEach((c, i) => { if (c && to[y + j] && x + i >= 0 && x + i < to[0].length) to[y + j][x + i] = c; })); return to; }
+function outlined(g) {
+  const out = stamp(grid(g[0].length + 2, g.length + 2), g, 1, 1), at = (x, y) => g[y - 1] && g[y - 1][x - 1];
+  out.forEach((row, y) => row.forEach((c, x) => { if (!c && (at(x - 1, y) || at(x + 1, y) || at(x, y - 1) || at(x, y + 1))) row[x] = INK; }));
+  return out;
+}
+const mirrored = (g) => g.map((r) => [...r].reverse());
+/** Slants a side view for the diagonals, as old isometric games did: s rows down per column, narrower by k. */
+function slanted(g, s, k = 0.8) {
+  const w = round(g[0].length * k), off = s < 0 ? ceil(-s * w) : 0, out = grid(w, g.length + ceil(abs(s) * w));
+  for (let x = 0; x < w; x++) for (let y = 0; y < g.length; y++) { const c = g[y][min(g[0].length - 1, floor(x / k))]; if (c) out[y + off + round(s * x)][x] = c; }
+  return out;
+}
+/** A drawing to a canvas; tint: a flat silhouette. */
+const toSprite = (g, tint) => sprite(g[0].length, g.length, (x) => g.forEach((row, j) => row.forEach((c, i) => { if (c) { x.fillStyle = tint || c; x.fillRect(i, j, 1, 1); } })));
+
+const SANTA = { // in flight, down to the belt
+  side: ['.....RRRRR....', '...RRRRRRRR...', 'WWRRooRRRRRR..', 'WWWrRRRRRRRR..', '.wwWWWWWWWWWW.', '...wWWWWWWWWWw', '..HWHsWWssWW..', '..WHHssnssns..', '.HWWHssnssnss.', '..HWHpssssSSp.', '..WHWWWWWWWWW.', '...HWWWWrWWWWW', '..RRwWWWWWWWW.', '.RRRRwWWWWWWR.', 'RRRRRRwWWWWRRR', 'RRrRRRRwWWRRgg', 'RRrRRRRRRRRRgg', 'ggnnnnnyyynnn.'],
+  front: ['..WW.RRRRR....', '.WWWRRRoRRR...', '..wrRRRRoRRR..', '..RRRRRRRRRRR.', '.WWWWWWWWWWWWW', '.wWWWWWWWWWWWw', '.WHsWWsssWWsHW', '.HWssnsssnssWH', '.WHssnsssnssHW', '.HWpssSSSsspWH', '..WWWWWWWWWWW.', '..WWWWWrWWWWW.', '.RwWWWWWWWWWwR', 'RRRwWWWWWWWwRR', 'RRRRwWWWWWwRRR', 'RRrRRwWWWwRrRR', 'ggrRRRRWRRRrgg', 'ggnnnnyyynnngg'],
+  back: ['....RRRRR.....', '...RRRRRRRWW..', '..RRRRRRRrWWW.', '..RRRRRRRRrw..', '.WWWWWWWWWWWW.', '.wWWWWWWWWWWw.', '..HWHWWHWWHW..', '..WWHWWHWHWW..', '..HWWHWWHWWH..', '..WHWWHWWHWW..', '...WHWWHWWH...', '..RRHWWHWHRR..', '.RRRRRRRRRRRR.', 'RRRrRRRRRRrRRR', 'RRRrRRRRRRrRRR', 'RRrRRRRRRRRrRR', 'ggrRRRRRRRRrgg', '.gnnnnnnnnnng.'],
+};
+const SACK = ['..ggy...RRy.', '..ggyg.WRRW.', '.GggyggWRRW.', '...tttttt...', '..tttttttt..', '.tttttttttt.', '.tTttttttttt', 'ttTttttttttt', 'tTTttttttttT', 'tTTtttttttTT', '.TTTttttTTT.'];
+const SLEIGH = {
+  side: ['yyy........................y..', 'yRRy......................yRy.', 'yRRRy....................yRRy.', '.yRRRyyyyyyyyyyyyyyyyyyyyRRy..', '.yRooooooooooooooooooooooRRy..', '.yRRRRRyRRRRRRyRRRRRRyRRRRy...', '..yRRRyyyRRRRyyyRRRRyyyRRRy...', '..yRRRRyRRRRRRyRRRRRRyRRRy....', '...yrrrrrrrrrrrrrrrrrrrry.....', '....yyyyyyyyyyyyyyyyyyyy......', '......Y.......Y......Y.....y..', '......Y.......Y......Y.....yy.', 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyy.', '.YYYYYYYYYYYYYYYYYYYYYYYYYYY..'],
+  front: ['...yyyyyyyyyyyyyy...', '..yRRRRRRRRRRRRRRy..', '.yRRooooooooooooRRy.', '.yRRRRRRRyyRRRRRRRy.', '.yRRRRRRyyyyRRRRRRy.', '.yRRRRRRRyyRRRRRRRy.', '.yrRRRRRRRRRRRRRRry.', '..yrrRRRRRRRRRRrry..', '...yyyyyyyyyyyyyy...', '..yy............yy..', '..yy............yy..', '..YY............YY..'],
+  back: ['..yyyyyyyyyyyyyyyy..', '.yRRRRRRRRRRRRRRRRy.', '.yRooooooooooooooRy.', '.yRRRRRRRRRRRRRRRRy.', '.yRRRRRyRRRRyRRRRRy.', '.yRRRRyyyRRyyyRRRRy.', '.yRRRRRyRRRRyRRRRRy.', '.yrRRRRRRRRRRRRRRry.', '..yrrrrrrrrrrrrrry..', '...yyyyyyyyyyyyyy...', '..Y..............Y..', '..yy............yy..', '..yy............yy..'],
+};
+const DEER = {
+  side: ['...........e...e..', '.........e.e...e.e', '.........eee...eee', '...........ee.ee..', '..........b.bbb...', '..........bbbbbb..', '...........bbnbbb.', 'WW.........bbnbbbR', 'WWbbbbbbbbbbbbeeeR', '.bbbbbbbbbbbbeeee.', '.bbbbbbbbbRRRB....', '.bbbbbbbbbbRRy....', '.BbbbbbbbbbbB.....', '..BeeeeeeeBB......'],
+  legs: [['.bB.B....bB.B.....', 'bB...B..bB...B....', 'n.....n.n.....n...'], ['..bB.B..B.bB......', '...bBB..BBb.......', '...n.n...n.n......']],
+  front: ['e..e......e..e', 'e.ee......ee.e', '.eee......eee.', '...ee.bb.ee...', '..bbbbbbbbbb..', '.bbbnbbbbnbbb.', '...bnbbbbnb...', '...bbeeeebb...', '...beeRReeb...', '....eeRRee....', '....RRRRRR....', '...bbbyybbb...', '...bbbbbbbb...', '...Bbb..bbB...', '...Bb....bB...', '...n......n...'],
+  back: ['e..e......e..e', 'e.ee......ee.e', '.eee......eee.', '...ee.bb.ee...', '..bbbbbbbbbb..', '.b.bbbbbbbb.b.', '....bbbbbb....', '....RRRRRR....', '...bbbbbbbb...', '..bbbbbbbbbb..', '..bbbbWWbbbb..', '..bbbbWWbbbb..', '..BbbBWWBbbB..', '...Bb....bB...', '...Bb....bB...', '...n......n...'],
+};
+// Eight directions: 0 right, then clockwise by an eighth of a turn.
+const dir8 = (a) => ((round(a / (PI / 4)) % 8) + 8) % 8;
+const slim = (g) => outlined(art(g));
+function sleighArt(d, up) {
+  if (d > 2 && d < 6) return mirrored(sleighArt([1, 0, 7][d - 3], up));
+  const g = grid(57, 54), X = 28, Y = 35, put = (o, x, y) => stamp(g, o, X + x, Y + y), side = art(SLEIGH.side), arm = () => up && put(slim(['gg.', 'ggg', '.RR', '.RR', 'RRR', 'RR.']), 6, d === 0 ? -20 : -22);
+  if (d === 0) { put(slim(SACK), -14, -12); put(slim(SANTA.side), -4, -21); arm(); put(outlined(side), -16, -5); }
+  if (d === 1) { put(slim(SACK), -15, -17); put(slim(SANTA.side), -6, -22); arm(); put(outlined(slanted(side, 0.42, 0.78)), -13, -11); }
+  if (d === 2) { put(slim(SANTA.front), -8, -21); arm(); put(slim(SLEIGH.front), -11, -4); }
+  if (d === 6) { put(slim(SANTA.back), -8, -24); arm(); put(slim(SACK), -7, -12); put(slim(SLEIGH.back), -11, -4); }
+  if (d === 7) { put(slim(SANTA.back), -4, -25); arm(); put(slim(SACK), -13, -14); put(outlined(slanted(side, -0.42, 0.78)), -13, -14); }
+  return g;
+}
+function deerArt(d, f) {
+  if (d > 2 && d < 6) return mirrored(deerArt([1, 0, 7][d - 3], f));
+  const side = art([...DEER.side, ...DEER.legs[f % 2]]);
+  const o = outlined(d === 0 ? side : d === 1 ? slanted(side, 0.4, 0.85) : d === 7 ? slanted(side, -0.4, 0.85) : art(d === 2 ? DEER.front : DEER.back));
+  return stamp(grid(27, 30), o, (27 - o[0].length) >> 1, (30 - o.length) >> 1);
+}
+const GHOST = '#ff8a3a';
+const sleighSprite = (a, up, tint) => memo('s' + [dir8(a), up, tint], () => toSprite(sleighArt(dir8(a), up), tint));
+const deerSprite = (a, f, tint) => memo('d' + [dir8(a), f % 2, tint], () => toSprite(deerArt(dir8(a), f), tint));
+
+// The title: drawn small, then doubled with the diagonals kept smooth.
+function doubled(g) {
+  const at = (x, y) => (g[y] && g[y][x]) || null, out = [];
+  for (let y = 0; y < g.length; y++) {
+    const r0 = [], r1 = [];
+    for (let x = 0; x < g[0].length; x++) {
+      const p = at(x, y), a = at(x, y - 1), r = at(x + 1, y), l = at(x - 1, y), d = at(x, y + 1);
+      r0.push(l === a && l !== d && a !== r ? a : p, a === r && a !== l && r !== d ? r : p);
+      r1.push(d === l && d !== r && l !== a ? l : p, r === d && r !== a && d !== l ? d : p);
     }
-  });
-  return sprite(w, h, (x) => {
-    const img = x.createImageData(w, h), ink = rgb(INK), flat = tint && rgb(tint);
-    for (let i = 0; i < n; i++) {
-      let color = null;
-      const around = [i % w ? i - 1 : i, i % w < w - 1 ? i + 1 : i, i >= w ? i - w : i, i + w < n ? i + w : i];
-      if (id[i] >= 0) {
-        color = flat || RAMP_RGB[prims[id[i]].col][tone_[i]];
-        if (!flat) for (const j of around) if (id[j] >= 0 && depth[i] - depth[j] > 2.2 && prims[id[j]].col !== prims[id[i]].col) color = RAMP_RGB[prims[id[i]].col][0];
-      } else if (!flat && around.some((j) => id[j] >= 0)) color = ink;
-      if (color) { img.data.set(color, i * 4); img.data[i * 4 + 3] = 255; }
-    }
-    x.putImageData(img, 0, 0);
-  });
+    out.push(r0, r1);
+  }
+  return out;
 }
+const HERO = {
+  santa: [
+    '...............RRRR...............', '.............RRRRRRR..............', '...........RRRRRooRRR.............', '.........RRRRRRRRooRRR............', '......WWRRRrrRRRRRRRRR............', '.....WWWWrr.rRRRRRRRRRR...........', '.....WWWw...rRRRRRRRRRR...........', '......ww...WWWWWWWWWWWWW..........',
+    '..........WWWWWWWWWWWWWWW.........', '..........wwwwwwwwwwwwwww.........', '........WHWWsssssssssss...........', '.......WWHWWhsWWWssWWWs...........', '......WHWWHWhsssssssssss..........', '......WWHWWHhssnnssnnsss..........', '.....WHWWHWWhssnnssnnssss.........', '.....WWHWWHWssssssssSSSSs.........', '......WHWWHWspppsssspSSSp.........',
+    '.....WWWHWWWWpWWWWWWWSWWWWW.......', '......WHWWWWWWWWWWWWWWWWWWWW......', '.....WHWWWHWWWWwwwRRwwWWWWW.......', '......hWWhWWWWWWWWWWWWWWWWW.......', '.....RRhWhWWWWWWWWWWWWWWWWRR......', '...RRRRRrwWWHWWWWWWWHWWWWwRRRR....', '..RRRRRRRrwWWHWWWWWHWWWWwRRRRRR...', '..RRRRRRRRrwWWHWWWHWWWWwRRRRRRRR..',
+    '.RRRRrRRRRRrwWWWWWWWWWwRRRRRrRRRR.', '.RRRr.rRRRRRrwWWWWWWWwRRRRRr.rRRR.', 'RRRr...rRRRRRrwWWWWWwRRRRRRr..rRRR', 'RRRr...rRRRRRRrwWWWwRRRRRRRr..rRRR', 'RRRRr..rRRRRRRRrwWwRRRRRRRRr.rRRRR', '.RRRRr.rRRRRRRRRwWRRRRRRRRRrrRRRR.', '..RRRWWgrRRRRRRRWWRRRRRRRRrgWWRR..', '...RRWWggRRRRRRRWWRRRRRRRRggWWR...', '.....wwggnnnnnnyyyynnnnnnnggw.....', '........gnnnnnnynnynnnnnnng.......', '.........nnnnnnyyyynnnnnnn........',
+    '........RRRRRRRRWWRRRRRRRRR.......', '........RRRRRRRRWWRRRRRRRRR.......', '.......rRRRRRRRRWWRRRRRRRRRR......', '.......WWWWWWWWWWWWWWWWWWWWW......', '.......WWWWWWWWWWWWWWWWWWWWW......', '.......wwwwwwwwwwwwwwwwwwwww......', '.........rRRRRR.....RRRRRr........', '.........rRRRRR.....RRRRRr........', '.........rRRRRR.....RRRRRr........', '.........WWWWWWW...WWWWWWW........', '.........wwwwwww...wwwwwww........', '.........nnNnnn....nnNnnn.........', '.........nnNnnnn...nnNnnnnn.......', '.........nnnnnnnn..nnnnnnnnn......'],
+  sleigh: [
+    '.yyyy.......................................', 'yyRRyy...................................yyy', 'yRRRRy..................................yRRy', '.yRRRRy................................yRRRy', '.yRRRRRyy.............................yRRRy.', '..yRRRRRRyyyyyyyyyyyyyyyyyyyyyyyyyyyyyRRRRy.', '..yRooooooooooooooooooooooooooooooooooRRRy..', '..yRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRy..', '..yRRRRRRyRRRRRRRRyRRRRRRRRyRRRRRRRRyRRRy...', '...yRRRRyyyRRRRRRyyyRRRRRRyyyRRRRRRyyyRRy...', '...yRRRRRyRRRRRRRRyRRRRRRRRyRRRRRRRRyRRy....', '....yrRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRry.....', '.....yyrrrrrrrrrrrrrrrrrrrrrrrrrrrrryy......', '.......yyyyyyyyyyyyyyyyyyyyyyyyyyyyy........', '..........Y..........Y..........Y.........y.', '..........Y..........Y..........Y.........yy', '.........YY.........YY.........YY........yyy', '.yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy.', 'yYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY..'],
+  sack: ['...ggygg....RRWRR.', '...ggygg....RRWRR.', '..WyyyyyW...WWWWW.', '...ggygg.ooyRRWRR.', '...GGyGG.ooyRRWRR.', '....TttttttttttT..', '...tttttttttttttt.', '..ttttttttttttttt.', '..tttttttttttttttt', '.tttTtttttttttTttt', '.ttTtttttttttttTtt', 'tttTttttttttttttTt', 'ttTttttttttttttttt', 'tTTtttttttttttttTt', 'tTTTtttttttttttTTt', '.TTTTttttttttTTTT.'],
+  deer: [
+    '.................e.....e.....', '..............e..e.....e..e..', '..............e..ee...ee..e..', '..............ee.ee...ee.ee..', '...............eeee...eeee...', '.................eE...Ee.....', '..............b...bbbbb......', '.............bbb.bbbbbbb.....', '..............bbbbbbbbbbb....', '................bbbbbnnbbb...', '................bbbbbnnbbbb..', '................bbbbbbbbeeeRR', '................bbbppbeeeeeRR', '...............bbbbbbeeeeee..', '...............bbbbbbBeeee...',
+    '.WW...........bbbbbbB........', 'WWWWbbbbbbbbbbRRRRRRR........', 'WWWbbbbbbbbbbbrRRRRyy........', '.wbbbbbbbbbbbbbbbbbyy........', '..bbbbbbbbbbbbbbbbbb.........', '..bbbbbbbbbbbbbbbbbb.........', '..bbbbbbbbbbbbbbbbbB.........', '..BbbbeeeeeeeebbbbB..........', '..BBBBBeeeeeBBBBBB...........', '..bbBB......BBbbB............', '..bbB.B......B.bb............', '..bb..B......B.bb............', '..bb..B......B.bb............', '..bb..B......B.bb............', '..nn..n......n.nn............', '..nn...........nn............'],
+};
+/** Santa proudly standing on his sleigh, his scarf in the wind; frame f of 6. */
+const heroSprite = (f) => memo('hero' + f, () => {
+  const g = grid(68, 72), scarf = grid(26, 16);
+  for (let i = 0; i < 24; i++) { const y = 6 + round(sin((f / 6) * TAU + i * 0.38) * i * 0.13 - i * 0.1); for (let j = 0; j < 4; j++) if (scarf[y + j] && !(i > 21 && j % 2)) scarf[y + j][25 - i] = INKS[(i >> 2) % 2 ? 'W' : j > 2 ? 'G' : 'g']; }
+  stamp(g, slim(HERO.sack), 10, 41); stamp(g, outlined(scarf), 0, 15); stamp(g, slim(HERO.santa), 19, 4); stamp(g, slim(HERO.sleigh), 9, 50);
+  return toSprite(doubled(g));
+});
+const heroDeer = () => memo('heroDeer', () => toSprite(doubled(slim(HERO.deer))));
 
-const both = (f) => [...f(-1), ...f(1)];
-function sleighModel() {
-  return [
-    ...both((s) => [Bx(-1, s * 7, 1, 13, 1, 1, 'gold'), ...chain([12, s * 7, 1], [16, s * 7, 7], 1.3, 1.3, 5, 'gold'), Bx(-7, s * 7, 3, 1, 1, 2, 'gold'), Bx(6, s * 7, 3, 1, 1, 2, 'gold')]),
-    Bx(-1, 0, 7, 11, 7.5, 3, 'red'), Bx(-1, 0, 10.4, 11.6, 8.1, 0.8, 'gold'), El(10, 0, 9, 3.6, 7.8, 4.6, 'red'),
-    Bx(-11, 0, 12, 1.6, 7.5, 6, 'red'), Bx(-11, 0, 18.4, 2, 8, 0.9, 'gold'),
-  ];
+// Houses and public buildings, seen from the sleigh. A and a: roof; C and c: wall; L: lights; D: door.
+const TOWN = {
+  0: ['............kk.....', '...........WWWW....', '...........mmmM....', '....WWWWWWWWmmM....', '...WWWWWWWWWWWWW...', '..WWWWWWWWWWWWWWW..', '..WWAWWWAWWWWAWWW..', '.AWAAAWAAAWWAAAWAA.', '.AAaAAAaAAAaAAAaAA.', 'AAAAAaAAAaAAAaAAAaA', 'WWwWWWWwWWWwWWWWwWW', '..CCCCCCCCCCCCCCC..', '..CLLCCCDDDCCCLLC..', '..CLLCCCDDDCCCLLC..', '..CCCCCCDDyCCCCCC..', '..ccccccDDDcccccc..'],
+  1: ['.......W.......', '......WWW......', '.....WWWWW..mm.', '....WWWWWWW.mM.', '...WWWAWWWWWmM.', '..WWAAAAWAAWWM.', '.WWAAaAAAaAAWW.', 'WWAAAAAaAAAAAWW', 'WaCCCCCCCCCCCaW', '..CCCCLLLCCCC..', '..CCCCLLLCCCC..', '..CCCCCCCCCCC..', '..BBBBBBBBBBB..', '..CLLCCCCCLLC..', '..CLLCDDDCLLC..', '..CCCCDDDCCCC..', '..ccccDDDcccc..'],
+  2: ['................mmM..', '......W.........mmM..', '.....WWW..WWWWWWWWW..', '....WWWWWWWWWWWWWWWW.', '...WWWWWWWWWWWWWWWWW.', '..WWWAWWWAWWWAWWWAWWW', '.WWAAAAAWWAAaAAAaAAAA', 'WWAAaAAAAWWAAAAaAAAaA', 'WaCCCCCCCaWWwWWWWwWWW', '..CCLLLCCCCCCCCCCCC..', '..CCLLLCCCLLCDDDLLC..', '..CCCCCCCCLLCDDDLLC..', '..cccccccccccDDDccc..'],
+  mairie: ['............kbWR.........', '............kbWR.........', '............k............', '..........WWWWW..........', '.........AAAAAAA.........', '.........CCCkCCC.........', '.........CWkWWCC.........', '.........CWWkWCC.........', '..WWWWWWWWWWWWWWWWWWWWW..', '.WWWWWWWWWWWWWWWWWWWWWWW.', '.AAAAAAAAAAAAAAAAAAAAAAA.', 'WWWWWWWWWWWWWWWWWWWWWWWWW', '..CCCCCWCCWCCCWCCWCCCCC..', '..CLLCCWccWcccWccWCCLLC..', '..CLLCCWccWDDDWccWCCLLC..', '..CLLCCWccWDDDWccWCCLLC..', '..CCCCCWccWDDDWccWCCCCC..', '..cccccWccWDDDWccWccccc..', '.....wwwwwwwwwwwwwww.....'],
+  eglise: ['....y...................', '...yyy..................', '....y...................', '....W...................', '...WWW..................', '...WAA..................', '..WWAAA.................', '..WAAAA.................', '.WWAAAAA................', '.CCCCCCC...WWWWWWWWWWW..', '.CCLLCCC..WWWWWWWWWWWWW.', '.CCLLCCC.WWWAWWWAWWWAWWW', '.CCCCCCC.AAAAaAAAaAAAaAA', '.CCCCCCC.AaAAAaAAAaAAAaA', '.CCCCCCCWWWWWWWWWWWWWWWW', '.CCCCCCCCCLLCCCLLCCCLLC.', '.CCDDCCCCCLLCCCLLCCCLLC.', '.CCDDCCCCCLLCCCLLCCCLLC.', '.ccDDccccccccccccccccc..'],
+  ecole: ['...........yy...........', '..........yyyy..........', '.........WWWWWW.........', '........WWWWWWWW........', '.........CCCCCC.........', '..WWWWWWWCWkWWCWWWWWWW..', '.WWWWWWWWCWkkWCWWWWWWWW.', '.AAWAAAWACWWWWCAWAAAWAA.', 'AAaAAAaAAACCCCAAaAAAaAAA', 'WWWWWWWWWWWWWWWWWWWWWWWW', '.CCCCCCCCCCCCCCCCCCCCCC.', '.CLLCLLCLLCCCCLLCLLCLLC.', '.CLLCLLCLLCDDCLLCLLCLLC.', '.CLLCLLCLLCDDCLLCLLCLLC.', '.CCCCCCCCCCDDCCCCCCCCCC.', '.ccccccccccDDcccccccccc.'],
+  pompiers: ['..WWWWW.................', '..RRRRR.................', '..RLLRR.................', '..RLLRR.................', '..RRRRR.................', '..RRRRRWWWWWWWWWWWWWWWW.', '.WWWWWWWWWWWWWWWWWWWWWWW', '.RRRRRRRRRRRRRRRRRRRRRR.', '.RRyyyyyyyyyyyyyyyyyyRR.', '.RRRRRRRRRRRRRRRRRRRRRR.', '.RRFFFFFFFFRRFFFFFFFFRR.', '.RRfffffffFRRfffffffFRR.', '.RRFFFFFFFFRRFFFFFFFFRR.', '.RRfffffffFRRfffffffFRR.', '.RRFFFFFFFFRRFFFFFFFFRR.', '.rrFFFFFFFFrrFFFFFFFFrr.'],
+  police: ['..........uuUU..........', '..........uuUU..........', '..WWWWWWWWWWWWWWWWWWWW..', '.WWWWWWWWWWWWWWWWWWWWWW.', '.CCCCCCCCCCCCCCCCCCCCCC.', '.CLLLCCCCCCCCCCCCCCLLLC.', '.CLLLCCCUUUUUUUUCCCLLLC.', '.CCCCCCCUyUyUyUUCCCCCCC.', '.CCCCCCCUUUUUUUUCCCCCCC.', '.WWWWWWWWWWWWWWWWWWWWWW.', '.CLLLCLLCCDDDDCCLLCLLLC.', '.CLLLCLLCCDDDDCCLLCLLLC.', '.CCCCCCCCCDDDDCCCCCCCCC.', '.ccccccccCDDDDCccccccccc'],
+  magasin: ['...WWWWWWWWWWWWWWWW...', '..WWWWWWWWWWWWWWWWWW..', '..CCCCCCCCCCCCCCCCCC..', '..CCCyyyyyyyyyyyyCCC..', '..CCCyRyRyRyRyRyyCCC..', '..CCCyyyyyyyyyyyyCCC..', '.RRWWRRWWRRWWRRWWRRWW.', 'RRWWRRWWRRWWRRWWRRWWRR', 'RRWWRRWWRRWWRRWWRRWWRR', '..CLLLLLLLLLLLCDDDDC..', '..CLLgLLRLLbLLCDDDDC..', '..CLgggRRRbbbLCDDyDC..', '..ccccccccccccccDDDDc.'],
+};
+const ROOFS = [['#d63a4e', '#8f1d45'], ['#3a6fd8', '#1f3f8f'], ['#27a060', '#14604f'], ['#8a48d8', '#55248f'], ['#e8742c', '#9c3a18'], ['#1f9ab8', '#0f5a7a']];
+const WALLS = [['#ffdca0', '#d9a56a'], ['#ffd0d8', '#c98aa0'], ['#dcebff', '#9ab0d8'], ['#fff0a8', '#c9b45e'], ['#d6f5d0', '#8fc0a0']];
+const CIVIC = { mairie: [1, 0], eglise: [3, 2], ecole: [4, 0], pompiers: [0, 0], police: [1, 2], magasin: [2, 1] };
+function buildingArt(h, lit) {
+  const n = h.i % 18, [r, w] = CIVIC[h.kind] || [n % 6, n % 5];
+  const g = outlined(art(TOWN[h.kind || floor(n / 6)], { A: ROOFS[r][0], a: ROOFS[r][1], C: WALLS[w][0], c: WALLS[w][1], L: lit ? '#ffb912' : '#141d4a', D: '#8a3a4a', m: '#c0685e', M: '#8a4048', F: lit ? '#ffe0a8' : '#39457c', f: lit ? '#d9a56a' : '#2a3568', u: '#a8d8ff', U: '#2f6bff', b: '#3a6fd8' }));
+  if (lit) return g;
+  const dark = [58, 76, 140]; // asleep: the same drawing in the colours of the night
+  return g.map((row) => row.map((c) => { if (!c) return c; const v = rgb(c); return '#' + v.map((x, i) => round(lerp(x, dark[i], 0.55)).toString(16).padStart(2, '0')).join(''); }));
 }
-function sackModel(x) {
-  return [El(x, 0, 15, 5.5, 6.6, 7, 'sack'), El(x, 0, 21.5, 3.4, 4, 2, 'sack'), Bx(x - 1, 2.4, 23.5, 2.1, 2.1, 2.1, 'green'), Bx(x + 1.2, -2.4, 23.2, 1.9, 1.9, 2.4, 'white'), Bx(x + 1.2, -2.4, 23.2, 2, 0.6, 2.5, 'red')];
-}
-function santaHead(x, z, droop = 0) { // chibi: a third of the body
-  return [
-    Sp(x, 0, z, 6.2, 'skin'), El(x + 2.8, 0, z - 3.6, 4.4, 6, 4.6, 'white'), El(x + 3, 0, z - 6.8, 3.2, 4, 3.4, 'white'),
-    ...both((s) => [El(x + 6.2, s * 2, z - 1.9, 1.4, 2.4, 1.3, 'white'), El(x + 5.7, s * 2.5, z + 1.1, 0.9, 0.95, 1.6, 'dark'), El(x + 4.9, s * 4.2, z - 0.8, 1.1, 1.3, 0.9, 'pink'), El(x + 5.6, s * 2.6, z + 3.3, 1, 1.7, 0.7, 'white')]),
-    Sp(x + 6.9, 0, z - 0.2, 1.5, 'pink'), El(x - 0.2, 0, z + 4.6, 6.7, 6.9, 2, 'white'),
-    ...chain([x - 0.4, 0, z + 6.4], [x - 4, 0, z + 11], 5.7, 3.4, 6, 'red'), ...chain([x - 4, 0, z + 11], [x - 9, 0, z + 9.5 - droop], 3.2, 1.8, 5, 'red'), Sp(x - 10.5, 0, z + 8.2 - droop, 2.7, 'white'),
-  ];
-}
-function flyingModel(throwing) {
-  const arm = (s, up) => (up
-    ? [...chain([3, s * 6, 17], [6, s * 10, 23], 2, 1.8, 4, 'red'), Sp(6.6, s * 10.6, 25, 2.3, 'white')]
-    : [...chain([3, s * 5.5, 16], [8.5, s * 5, 13.5], 2, 1.8, 4, 'red'), Sp(10.3, s * 4.6, 13.4, 2, 'green')]);
-  return [...sleighModel(), ...sackModel(-5.5), El(3, 0, 13.5, 4.6, 5.8, 5.5, 'red'), ...santaHead(3.5, 22.5), ...arm(-1, false), ...arm(1, throwing)];
-}
-function heroModel(wave) { // the title: one foot on the sleigh's front edge, fists on the hips, scarf in the wind
-  const santa = [
-    ...both((s) => {
-      const up = s < 0 ? 4 : 0, fx = s < 0 ? 5 : 0;
-      return [El(fx + 1.2, s * 3.2, 2 + up, 3.6, 2.5, 2.3, 'dark'), El(fx, s * 3.2, 5 + up, 2.6, 2.6, 1.4, 'white'), ...chain([fx * 0.9, s * 3, 6.5 + up], [0, s * 2.6, 10.5], 2.5, 3, 4, 'red'),
-        ...chain([0, s * 5.6, 19.5], [-1.2, s * 10.6, 16], 2.4, 2.2, 4, 'red'), ...chain([-1.2, s * 10.6, 16], [2, s * 8.2, 13.8], 2.2, 2, 3, 'red'), Sp(2.6, s * 7.8, 13.6, 2.3, 'white'), Sp(3.6, s * 6.8, 13, 2.1, 'green')];
-    }),
-    El(0, 0, 13, 5.6, 6.4, 5, 'red'), El(0, 0, 9.8, 5.9, 6.7, 1.6, 'white'), El(0, 0, 13.8, 5.9, 6.7, 1.3, 'dark'), Bx(5.7, 0, 13.8, 0.6, 1.9, 1.6, 'gold'), Bx(6, 0, 13.8, 0.6, 0.9, 0.7, 'dark'),
-    El(0, 0, 18, 5.2, 6.4, 4.8, 'red'), El(0, 0, 21.3, 5, 5.4, 1.7, 'green'), ...santaHead(0.6, 27, sin(wave * TAU) * 0.8),
-  ];
-  const scarf = Array.from({ length: 12 }, (_, i) => El(-1 - i * 1.6, 4 + i * 0.4, 21 + i * 0.55 + sin(wave * TAU - i * 0.75) * i * 0.17, 1.5, 0.8, 1.9, floor(i / 2) % 2 ? 'green' : 'white'));
-  return [...sleighModel(), ...sackModel(-6), ...place(santa, 4.5, 0, 10.5, 0.75), ...place(scarf, 3, 0, 10.5)];
-}
-function reindeerModel(phase, standing) {
-  const a = phase * TAU, g = standing ? 0 : 4;
-  const leg = (x, y, ph) => chain([x, y, 6], [x + sin(a + ph) * g, y, standing ? 0.8 : 1.8 + max(0, cos(a + ph)) * 1.6], 1.35, 1.1, 5, 'brown');
-  return [
-    El(0, 0, 8, 6.6, 3.7, 3.8, 'brown'), El(-1.5, 0, 6.4, 4.4, 3, 2.7, 'cream'), Sp(-6.8, 0, 9.6, 1.7, 'white'),
-    ...leg(4, 2, 0), ...leg(4, -2, 0.7), ...leg(-4, 2, PI), ...leg(-4, -2, PI + 0.7),
-    ...chain([5, 0, 10], [7, 0, 13], 2.8, 2.6, 3, 'brown'), El(5.4, 0, 10.6, 2.4, 3.4, 1.9, 'red'), Sp(7.6, 0, 8.9, 1.3, 'gold'),
-    Sp(8, 0, 14.5, 4.1, 'brown'), El(11.2, 0, 13, 2.6, 2.4, 2, 'cream'), Sp(13.5, 0, 13.9, 1.5, 'nose'),
-    ...both((s) => [El(10.7, s * 2.4, 15.8, 0.8, 0.9, 1.3, 'dark'), El(6.6, s * 4.6, 16, 0.9, 2.1, 1.1, 'brown'), ...chain([7, s * 1.8, 18], [5, s * 5.6, 23.5], 0.9, 0.8, 6, 'cream'), ...chain([6.2, s * 3.6, 20.5], [9, s * 5, 23], 0.8, 0.7, 4, 'cream')]),
-  ];
-}
-
-const GHOST = '#ff8a3a', ANGLES = 32, TILT = 0.92;
-const turn = (a) => ((round((a / TAU) * ANGLES) % ANGLES) + ANGLES) % ANGLES;
-const sleighSprite = (a, up, tint) => memo('s' + [turn(a), up, tint], () => render3d(flyingModel(up), 60, 56, 30, 36, 1, (turn(a) / ANGLES) * TAU, TILT, tint));
-const deerSprite = (a, f, tint) => memo('d' + [turn(a), f, tint], () => render3d(reindeerModel(f / 4), 42, 40, 21, 26, 0.9, (turn(a) / ANGLES) * TAU, TILT, tint));
+// The dark colours are worked out once per building, on canvases all of the same size, feet at the same height.
+const HOUSE_W = 29, HOUSE_H = 24;
+const buildingSprite = (h, lit) => memo('b' + (h.kind || h.i % 18) + lit, () => { const g = buildingArt(h, lit); return toSprite(stamp(grid(HOUSE_W, HOUSE_H), g, (HOUSE_W - g[0].length) >> 1, HOUSE_H - g.length)); });
+const villageSprite = (i) => memo('v' + (i % 18), () => toSprite(doubled(buildingArt({ i }, true))));
 
 const disc = (r, color) => memo('o' + r + color, () => sprite(r, r, (x) => {
   x.fillStyle = color;
@@ -614,47 +618,6 @@ const pixels = (rows, pal) => sprite(rows[0].length, rows.length, (x) => rows.fo
 const heartSprite = () => memo('heart', () => pixels(['.kkk...kkk.', 'krrrk.krrrk', 'krwrrkrrrrk', 'kwwrrrrrrrk', 'krrrrrrrrdk', 'krrrrrrrrdk', '.krrrrrrdk.', '..krrrrdk..', '...krrdk...', '....kdk....', '.....k.....'], { k: INK, r: '#ff2f55', w: '#ffd0d8', d: '#b3103f' }));
 const GIFTS = [['#ff3b5c', '#ffe25a'], ['#37c66a', '#ffffff'], ['#4a8cff', '#ffd84a'], ['#b45cff', '#aef4ff'], ['#ff9a2e', '#ffffff']];
 const giftSprite = (n) => memo('gift' + n, () => pixels(['..kkk.kkk..', '.krrkrkrrk.', '..kkrrrkk..', 'kkkkkrkkkkk', 'kaaaarraaak', 'kkkkkrrkkkk', 'kaaaarraadk', 'krrrrrrrrrk', 'kaaaarraadk', 'kaaaarraadk', 'kkkkkkkkkkk'], { k: INK, a: GIFTS[n][0], r: GIFTS[n][1], d: '#00000055' }));
-
-// Houses have a face: asleep until their gift comes, then awake and delighted.
-const ROOFS = [['#8f1d45', '#d63a4e', '#ff6f5e'], ['#1f3f8f', '#3a6fd8', '#6aa6ff'], ['#14604f', '#27a060', '#64d67c'], ['#55248f', '#8a48d8', '#bb80ff'], ['#9c3a18', '#e8742c', '#ffa64a'], ['#0f5a7a', '#1f9ab8', '#5cd6e0']];
-const WALLS = [['#d9a56a', '#ffdca0'], ['#c98aa0', '#ffd0d8'], ['#9ab0d8', '#dcebff'], ['#c9b45e', '#fff0a8'], ['#8fc0a0', '#d6f5d0']];
-const HW = 50, HH = 58;
-function houseSprite(i, awake, f) {
-  const roof = floor(hash(i, 3) * 6), wall = floor(hash(i, 5) * 5), gable = hash(i, 8) < 0.45, flip = hash(i, 9) < 0.5;
-  return memo('h' + [roof, wall, gable, flip, awake, awake ? f : 0], () => sprite(HW, HH, (x) => {
-    const R = ROOFS[roof], W = WALLS[wall];
-    const r = (c, a, b, w, h) => { x.fillStyle = c; x.fillRect(a, b, w, h); };
-    if (flip) { x.translate(HW, 0); x.scale(-1, 1); }
-    r('#2a407c88', 5, 52, 42, 5); r('#2a407c88', 8, 56, 35, 1); // shadow
-    r(INK, 33, 3, 9, 16); r('#8a4a52', 34, 6, 7, 12); r('#b86a62', 34, 6, 3, 12); r('#fff', 33, 2, 9, 4); r('#c4d8fa', 33, 5, 9, 1); // chimney
-    r(INK, 6, 28, 38, 27); r(W[1], 7, 28, 36, 26); r(W[0], 7, 28, 36, 4); r(W[0], 40, 28, 3, 26); r(W[0], 7, 52, 36, 2);
-    // Roof: rows from the ridge to the eaves, snow on the top half and along the edge.
-    const top = 7, bottom = 31;
-    for (let y = top; y <= bottom; y++) {
-      const t = (y - top) / (bottom - top), half = gable ? 3 + 21 * t : 16 + 8 * sqrt(t), a = round(25 - half), w = round(half * 2);
-      r(INK, a - 1, y, w + 2, 1);
-      if (y === top || y === bottom) { r(INK, a, y, w, 1); continue; }
-      r(y % 5 === 2 ? R[0] : R[1], a, y, w, 1);
-      if (y % 5 !== 2) for (let i2 = a + ((floor(y / 5) % 2) * 4) + 2; i2 < a + w - 1; i2 += 8) { r(R[0], i2, y, 1, 1); if (y % 5 === 3) r(R[2], i2 + 1, y, 4, 1); }
-      for (let c = a; c < a + w; c++) {
-        const edge = top + 11 + round(2.5 * sin(c * 0.55) + 1.6 * sin(c * 0.23 + 2));
-        if (y < edge) r(c > a + w * 0.72 || y === edge - 1 ? '#c4d8fa' : '#ffffff', c, y, 1, 1);
-      }
-      if (y > bottom - 4) for (let c = a; c < a + w; c++) if (y > bottom - 3 - (sin(c * 0.8) > 0.2 ? 1 : 0)) r(y === bottom - 1 ? '#c4d8fa' : '#fff', c, y, 1, 1);
-    }
-    if (gable) { r(INK, 21, 21, 8, 8); r(awake ? '#ffe25a' : '#33406e', 22, 22, 6, 6); r(INK, 25, 22, 1, 6); }
-    // Face
-    for (const wx of [11, 30]) {
-      r(INK, wx, 35, 10, 10); r(awake ? '#ffd84a' : '#33406e', wx + 1, 36, 8, 8); r(awake ? '#fff6b8' : '#46568c', wx + 1, 36, 8, 2);
-      const e = awake ? [[1, 4], [2, 3], [3, 2], [4, 2], [5, 3], [6, 4]] : [[1, 4], [2, 5], [3, 5], [4, 5], [5, 5], [6, 4]];
-      for (const [ex, ey] of e) r(awake ? '#5a1a2e' : '#a9bdf0', wx + 1 + ex, 36 + ey, 1, 1 + (awake ? 1 : 0));
-      r('#fff', wx - 1, 45, 12, 2); r('#ff8f9a', wx + 2, 48, 6, 2);
-    }
-    if (awake) { r(INK, 22, 42, 7, 12); r('#ff6a5e', 23, 43, 5, 11); r('#ffd84a', 23, 47, 5, 2); } else { r(INK, 22, 43, 7, 11); r('#7d4434', 23, 44, 5, 10); r('#ffcb3a', 26, 49, 1, 1); }
-    r('#fff', 3, 54, 44, 2); r('#fff', 7, 53, 9, 1); r('#fff', 33, 53, 11, 1); r('#d5e5ff', 4, 56, 42, 1);
-    if (awake) for (let k = 0; k < 9; k++) { const gx = 4 + k * 5; r(INK, gx - 1, 31 + (k % 2), 4, 4); r(['#ff3b5c', '#ffe25a', '#5cff8a', '#5cc8ff'][(k + f) % 4], gx, 32 + (k % 2), 2, 2); }
-  }));
-}
 
 const treeSprite = (n) => memo('tree' + n, () => { // 0-2: beside the title's village; 3-5: seen from the sleigh
   const h = [38, 48, 30, 17, 21, 13][n], w = [28, 34, 22, 13, 15, 11][n];
@@ -678,31 +641,6 @@ const pondSprite = () => memo('pond', () => sprite(44, 24, (x) => {
   for (const [c, k] of [['#35528f', 1], ['#a8c4ee', 0.94], ['#4a9cd0', 0.84]]) { x.fillStyle = c; for (let y = 0; y < 24; y++) { const t = (y - 11.5) / (12 * k); if (abs(t) < 1) { const h = round(21 * k * sqrt(1 - t * t)); x.fillRect(22 - h, y, h * 2, 1); } } }
   x.fillStyle = '#c8f0ff'; x.fillRect(14, 8, 8, 1); x.fillRect(20, 13, 10, 1);
 }));
-// Seen from high above: a snowy roof and lit windows. Same few pixels for every building; dark until its gift comes.
-const HOUSES = 18; // 3 shapes × 6 colours
-function buildingSprite(h, lit) {
-  const n = h.i % HOUSES, kind = h.kind || n, L = lit ? '#ffe25a' : '#141d4a';
-  return memo('b' + kind + lit, () => sprite(23, 27, (x) => {
-    const r = (c, a, b, w, hh) => { x.fillStyle = c; x.fillRect(a, b, w, hh); };
-    const box = (c, a, b, w, hh) => { r(INK, a - 1, b - 1, w + 2, hh + 2); r(c, a, b, w, hh); };
-    const win = (...a) => { for (const [i, j] of a) { r(INK, i - 1, j - 1, 4, 4); r(L, i, j, 2, 3); } };
-    /** Snowy roof from the ridge at y to the eaves; half widths a then b. */
-    const roof = (c, m, y, hh, a, b) => { for (let k = 0; k < hh; k++) { const w = round(lerp(a, b, k / (hh - 1))); r(INK, m - w - 1, y + k, w * 2 + 3, 1); r(k < hh * 0.62 ? '#ffffff' : c, m - w, y + k, w * 2 + 1, 1); } r(INK, m - a, y - 1, a * 2 + 1, 1); };
-    if (kind === 'mairie') { box('#ffe9b8', 2, 15, 19, 10); roof('#3a6fd8', 11, 9, 6, 3, 10); box('#ffe9b8', 9, 5, 5, 6); r('#fff', 9, 4, 5, 1); r(INK, 11, 0, 1, 4); r('#3a6fd8', 12, 0, 2, 3); r('#fff', 14, 0, 2, 3); r('#ec3144', 16, 0, 2, 3); r('#fff', 10, 7, 3, 3); win([4, 18], [17, 18]); for (const c of [8, 11, 14]) r('#c9a860', c, 16, 1, 9); r('#7d4434', 10, 20, 3, 5); }
-    else if (kind === 'eglise') { box('#dcebff', 7, 16, 13, 9); roof('#8a48d8', 14, 10, 6, 1, 7); box('#dcebff', 2, 11, 6, 14); roof('#8a48d8', 5, 5, 6, 0, 4); r('#ffcb3a', 5, 0, 1, 5); r('#ffcb3a', 4, 1, 3, 1); win([4, 14], [11, 19], [16, 19]); r('#7d4434', 4, 20, 2, 5); }
-    else if (kind === 'ecole') { box('#ffc46a', 2, 14, 19, 11); roof('#e8742c', 11, 8, 6, 7, 10); box('#ffc46a', 9, 6, 5, 6); r('#fff', 10, 7, 3, 3); r(INK, 11, 7, 1, 2); win([4, 17], [8, 17], [14, 17], [18, 17]); r('#3a6fd8', 10, 20, 3, 5); }
-    else if (kind === 'pompiers') { box('#ec3144', 2, 13, 19, 12); r('#fff', 2, 11, 19, 3); box('#ec3144', 3, 5, 4, 7); r('#fff', 3, 4, 4, 2); r(L, 4, 7, 2, 2); for (const c of [4, 13]) { r(INK, c - 1, 16, 8, 9); r(lit ? '#ffd9a0' : '#39457c', c, 17, 6, 8); r('#c98a5a', c, 20, 6, 1); } }
-    else if (kind === 'police') { box('#6aa6ff', 2, 13, 19, 12); r('#fff', 2, 11, 19, 3); r(INK, 9, 7, 6, 4); r('#2f6bff', 10, 8, 4, 3); r('#c8f0ff', 11, 8, 1, 2); win([4, 17], [17, 17]); r('#fff', 9, 16, 6, 3); r('#1f3f8f', 10, 20, 4, 5); }
-    else if (kind === 'magasin') { box('#ffd0d8', 3, 13, 17, 12); r('#fff', 3, 9, 17, 4); r(INK, 2, 8, 19, 1); for (let k = 0; k < 6; k++) r(k % 2 ? '#fff' : '#27a060', 2 + k * 3, 14, 3, 3); r(INK, 4, 18, 10, 6); r(L, 5, 19, 8, 4); r('#ff3b5c', 6, 21, 2, 2); r('#37c66a', 9, 21, 2, 2); r('#7d4434', 16, 19, 3, 6); }
-    else {
-      const R = ROOFS[n % 6][1], wall = WALLS[n % 5][1], shape = floor(n / 6);
-      if (shape === 1) { box(wall, 6, 13, 10, 12); roof(R, 11, 6, 8, 1, 7); win([8, 15], [13, 15], [13, 20]); r('#b3405a', 8, 20, 3, 5); } // tall
-      else { r(INK, 14, 8, 4, 7); r('#b86a62', 15, 9, 2, 4); box(wall, 5, 18, 13, 7); if (shape) roof(R, 11, 13, 5, 6, 8); else roof(R, 11, 10, 8, 2, 8); win([7, 20], [15, 20]); r('#b3405a', 10, 20, 3, 5); }
-    }
-    r('#ffffff', 3, 25, 17, 1);
-    if (!lit) { x.globalCompositeOperation = 'source-atop'; x.fillStyle = '#3a4c8c8c'; x.fillRect(0, 0, 23, 27); }
-  }));
-}
 const cloudSprite = (n) => memo('cloud' + n, () => sprite(150, 60, (x) => {
   for (const [c, dy] of [['#a8c0ee', 4], ['#ffffff', 0]]) for (let k = 0; k < 7; k++) { const r = round(18 + 24 * hash(k, n)); x.drawImage(disc(r, c), round(14 + k * 15 + 6 * hash(n, k)), round(34 - r / 2 + dy)); }
 }));
@@ -745,7 +683,7 @@ function makeScenery(town) {
   };
   const paintHouse = (x, h, X, Y) => {
     if (h.state === 2) x.drawImage(glow(17, '#ffa83a'), h.x - X - 17, h.y - Y - 17);
-    x.drawImage(buildingSprite(h, h.state === 2), h.x - X - 11, h.y - Y - 17);
+    x.drawImage(buildingSprite(h, h.state === 2), h.x - X - 14, h.y - Y - 14);
   };
   const near = (o, X, Y, m) => o.x > X - m && o.y > Y - m && o.x < X + CHUNK + m && o.y < Y + CHUNK + m;
   const draw = (gx, gy) => sprite(CHUNK, CHUNK, (x) => {
@@ -872,10 +810,10 @@ function titleBackdrop() {
     hills(H * 0.965, H * 0.06, 110, 15, '#86ade8', '#dcebff');
     const near = [];
     for (let k = 0; k < W / 36; k++) near.push({ x: k * 36 + hash(k, 50) * 16 - 10, y: H - 60 + hash(k, 51) * 30, k });
-    for (const n of near.sort((a, b) => a.y - b.y)) if (n.x > hx + 118 || W < H) { x.drawImage(hash(n.k, 52) < 0.3 ? treeSprite(1) : houseSprite(n.k + 20, true, 0), round(n.x), round(n.y)); }
+    for (const n of near.sort((a, b) => a.y - b.y)) if (n.x > hx + 132 || W < H) { x.drawImage(hash(n.k, 52) < 0.3 ? treeSprite(1) : villageSprite(n.k + 20), round(n.x), round(n.y) + 12); }
     hills(H + 8, 18, 60, 21, '#b2cef8', '#ffffff');
     // The cliff under the sleigh.
-    const end = hx + 142;
+    const end = hx + 156;
     for (let i = 0; i < end; i++) {
       const over = clamp((end - i) / 26), y = round(hy + 3 * noise2(i / 30, 1, 512, 4) + (1 - over) ** 3 * 12), depth = W < H ? round((end - i) * 0.55 + 14 * noise2(i / 9, 5, 512, 5)) : over === 1 ? H : round((H - hy) * sqrt(over) * (0.75 + 0.35 * noise2(i / 9, 5, 512, 5)) + 6);
       x.fillStyle = INK; x.fillRect(i, y, 1, depth + 2);
@@ -885,7 +823,6 @@ function titleBackdrop() {
   });
 }
 const heroSpot = () => ({ hx: round(W > H ? W * 0.31 : W * 0.33), hy: round(H * (W > H ? 0.72 : 0.63)) });
-const HERO = 2.6;
 
 const titleScene = {
   t: 0, go: 0,
@@ -920,15 +857,14 @@ const titleScene = {
     const cam = { x: W / 2, y: H / 2, z: 1 }, s = this.sleigh(), f = floor(this.t * 9) % 6;
     drawParts([SNOW, FLAME], cam);
     // Two pairs of reindeer, the far one first.
-    const deer = (i) => memo('hd' + i, () => render3d(reindeerModel(0, true), 86, 92, 38, 84, HERO * 0.92, 0.22, 0.2));
     for (const side of [-1, 1]) {
-      if (side > 0) ctx.drawImage(memo('hero' + f, () => render3d(heroModel(f / 6), 150, 160, 78, 146, HERO, 0.22, 0.2)), round(s.x - 78), round(s.y - 146));
+      if (side > 0) ctx.drawImage(heroSprite(f), round(s.x - 64), round(s.y - 141));
       for (const k of [0, 1]) {
-        const x = s.x + 66 + k * 44 + side * -5, y = s.y + side * 5 - 3 - max(0, sin(this.t * 3 + k * 2 + side)) * (this.go ? 4 : 1.5);
-        ctx.drawImage(deer(0), round(x - 38), round(y - 84));
-        if (k && side > 0) add(glow(12, '#ff2a3a'), x + 32, y - 32, 0.7 + 0.3 * sin(this.t * 5));
+        const x = s.x + 74 + k * 42 + side * -4, y = s.y + side * 4 - 3 - max(0, sin(this.t * 3 + k * 2 + side)) * (this.go ? 4 : 1.5);
+        ctx.drawImage(heroDeer(), round(x - 31), round(y - 62));
+        if (k && side > 0) add(glow(10, '#ff2a3a'), x + 28, y - 38, 0.7 + 0.3 * sin(this.t * 5));
       }
-      if (side > 0) { ctx.strokeStyle = '#ffcb3a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(s.x + 38, s.y - 22.5); ctx.quadraticCurveTo(s.x + 70, s.y - 10, s.x + 120, s.y - 25.5); ctx.stroke(); }
+      if (side > 0) { ctx.fillStyle = '#ffcb3a'; for (let i = 0; i < 66; i++) ctx.fillRect(round(s.x + 40 + i), round(s.y - 26 + 6 * sin((i / 66) * PI)), 1, 1); }
     }
     drawParts([SPARK], cam);
     drawFlakes(-this.t * 34, 0);
@@ -960,8 +896,8 @@ function drawRig(r, x, y, o = {}) {
     ctx.stroke();
   }
   for (const p of list) {
-    if (p.deer) put(deerSprite(p.a, tint ? 0 : floor(run * 4 + p.ph) % 4, tint), p.x, p.y - hop(p), 0.5, 26 / 40, k);
-    else put(sleighSprite(p.a, up, tint), p.x, p.y, 0.5, 36 / 56, k);
+    if (p.deer) put(deerSprite(p.a, tint ? 0 : floor(run * 4 + p.ph) % 4, tint), p.x, p.y - hop(p), 0.5, 0.56, k);
+    else put(sleighSprite(p.a, up, tint), p.x, p.y, 0.5, 35 / 54, k);
   }
 }
 
@@ -1389,8 +1325,12 @@ function start(el) {
   requestAnimationFrame(frame);
   // Prepare the sprites of the flight while the title is shown.
   let i = 0;
-  const warm = () => { const a = ((i >> 3) / ANGLES) * TAU; if (i % 8 < 4) deerSprite(a, i % 4); else if (i % 8 < 6) sleighSprite(a, i % 2 > 0); else if (i % 8 === 6) deerSprite(a, 0, GHOST); else sleighSprite(a, false, GHOST); if (i < 60) text(String(i % 10), comboStyle(floor(i / 10))); else if (i < 66) bigWord(TIER_TEXT[i - 60] || ["C'EST PARTI !", 'BOUQUET FINAL !'][i - 60], i > 61 ? TIER_COLS[i - 60] : GOLD);
-    if (++i < ANGLES * 8) setTimeout(warm, 8); };
+  const warm = () => {
+    const a = (i % 8) * (PI / 4);
+    [() => deerSprite(a, 0), () => deerSprite(a, 1), () => sleighSprite(a, false), () => sleighSprite(a, true), () => { deerSprite(a, 0, GHOST); sleighSprite(a, false, GHOST); }][floor(i / 8) % 5]();
+    if (i < 60) text(String(i % 10), comboStyle(floor(i / 10))); else if (i < 66) bigWord(TIER_TEXT[i - 60] || ["C'EST PARTI !", 'BOUQUET FINAL !'][i - 60], i > 61 ? TIER_COLS[i - 60] : GOLD);
+    if (++i < 66) setTimeout(warm, 12);
+  };
   setTimeout(warm, 300);
   setTimeout(prepareGame, 200);
 }
