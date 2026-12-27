@@ -70,6 +70,19 @@ test('hidden sliders tune the reach and the speed', async ({ page }) => {
   await expect(page.locator('#tuning')).toBeHidden();
 });
 
+test('the game draws the same way with the processor and the graphics chip, and remembers the faster one', async ({ page }) => {
+  await page.evaluate(() => setScene(gameScene));
+  await page.keyboard.press('r');
+  expect(await page.evaluate(() => drawing.way)).toBe('cpu');
+  await page.getByText('Dessin : processeur').click();
+  await page.waitForFunction(() => drawing.way === 'gpu' && gameScene.t > 0.8);
+  expect(await colors(page)).toBeGreaterThan(60);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  await expect(page.locator('#tuning')).toContainText('images/s');
+  const choose = (ms) => page.evaluate((v) => { drawing.forced = null; localStorage.setItem('drawing', JSON.stringify(v)); chooseDrawing(); return drawing.way; }, ms);
+  expect([await choose({}), await choose({ cpu: 17 }), await choose({ cpu: 25 }), await choose({ cpu: 25, gpu: 30 }), await choose({ cpu: 25, gpu: 17 })]).toEqual(['cpu', 'cpu', 'gpu', 'cpu', 'gpu']);
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
 

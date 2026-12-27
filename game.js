@@ -335,7 +335,7 @@ function initSound() {
   if (snd.ac) { if (snd.ac.state !== 'running') snd.ac.resume(); return; }
   const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
   if (!AC) return;
-  const ac = (snd.ac = new AC());
+  const ac = (snd.ac = new AC({ latencyHint: 'balanced' }));
   const comp = ac.createDynamicsCompressor();
   comp.threshold.value = -14; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.12;
   snd.master = ac.createGain(); snd.master.gain.value = snd.muted ? 0 : 0.8;
@@ -356,6 +356,17 @@ function initSound() {
   snd.noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
   const d = snd.noise.getChannelData(0);
   for (let i = 0, v = 0; i < d.length; i++) { if (i % 2 === 0) v = rnd(1, -1); d[i] = v; }
+  // Drums and bells, worked out once: playing a buffer costs a phone much less than oscillators and filters.
+  const shot = (len, f) => { const b = ac.createBuffer(1, ceil(len * ac.sampleRate), ac.sampleRate), x = b.getChannelData(0); let low = 0; for (let i = 0; i < x.length; i++) { const t = i / ac.sampleRate, n = d[i % d.length]; low += (n - low) * 0.35; x[i] = f(t, n - low, t / len) * min(1, (1 - t / len) * 12); } return b; };
+  const sweep = (t, a, b, len) => sin((TAU * a * len * (1 - (b / a) ** (t / len))) / Math.log(a / b));
+  snd.shots = {
+    kick: shot(0.14, (t, n, k) => 0.55 * sweep(t, 150, 42, 0.14) * exp(-4 * k)),
+    snare: shot(0.13, (t, n, k) => (0.3 * n + 0.2 * sweep(t, 230, 120, 0.08)) * exp(-4.5 * k)),
+    hat: shot(0.035, (t, n, k) => 0.085 * n * exp(-4 * k)),
+    soft: shot(0.035, (t, n, k) => 0.05 * n * exp(-4 * k)),
+    bells: shot(0.06, (t, n, k) => 0.008 * (Math.sign(sin(TAU * 4200 * t)) + Math.sign(sin(TAU * 5650 * t))) * exp(-4 * k)),
+    crash: shot(0.9, (t, n, k) => 0.22 * n * exp(-5 * k)),
+  };
   setInterval(musicTick, 40);
 }
 
@@ -385,6 +396,8 @@ function noise(t, len, vol, freq, o = {}) {
   s.connect(f).connect(g).connect(o.out || snd.fx);
   s.start(t, rnd(0.5)); s.stop(t + len);
 }
+
+function hit(name, t) { const s = snd.ac.createBufferSource(); s.buffer = snd.shots[name]; s.connect(snd.music); s.start(t); }
 
 function startMusic(section = 0) {
   if (!snd.ac) return;
@@ -419,14 +432,13 @@ function playStep(i, t, len) {
   }
   const bass = ch.root + k + [0, 0, 12, 0, 0, 12, 0, 7][s];
   tone('triangle', hz(bass), t, len * 0.9, 0.34, { out, hold: 0.7, end: 0.3 });
-  tone('p50', hz(bass), t, len * 0.6, 0.045, { out });
   if (b > 0.09 || bar < 2) for (const j of [0, 1]) tone('p12', hz(ch.root + 24 + k + tones[(s * 2 + j) % 4]), t + (j * len) / 2, len * 0.45, 0.04, { out });
-  if (s === 0 || s === 4 || (b > 0.5 && (s === 3 || s === 7))) tone('sine', 150, t, 0.13, 0.55, { out, to: 42 });
-  if (s === 2 || s === 6 || (bar < 2 && s > 3)) { noise(t, 0.13, 0.24, 1400, { out }); tone('triangle', 230, t, 0.07, 0.25, { out, to: 120 }); }
-  noise(t, 0.035, s % 2 ? 0.045 : 0.075, 7500, { out });
-  if (b > 0.5) noise(t + len / 2, 0.03, 0.045, 7500, { out });
-  if (s % 2 === 0) for (const f of [4200, 5650]) tone('square', f, t, 0.06, 0.007, { out }); // sleigh bells
-  if (i === TUNE.starts[1] || i === TUNE.starts[2]) noise(t, 0.9, 0.2, 5000, { out });
+  if (s === 0 || s === 4 || (b > 0.5 && (s === 3 || s === 7))) hit('kick', t);
+  if (s === 2 || s === 6 || (bar < 2 && s > 3)) hit('snare', t);
+  hit(s % 2 ? 'soft' : 'hat', t);
+  if (b > 0.5) hit('soft', t + len / 2);
+  if (s % 2 === 0) hit('bells', t); // sleigh bells
+  if (i === TUNE.starts[1] || i === TUNE.starts[2]) hit('crash', t);
 }
 
 /** Beats of the music heard so far; a clock at the same pace while there is no sound. */
@@ -463,10 +475,21 @@ const play = (name, ...a) => {
 const INK = '#1a1033';
 const cache = new Map();
 const memo = (key, make) => { let v = cache.get(key); if (!v) cache.set(key, (v = make())); return v; };
+// Who draws. This picture is tiny (about 270×600) and made of hundreds of small sprites: many phones are faster when
+// the processor draws it ('cpu') than when each sprite goes to the graphics chip ('gpu'). It depends on the phone and
+// the browser: the frame time of each way is remembered, and the next game takes the better one.
+const drawing = { way: 'cpu', ms: {} };
+function chooseDrawing() {
+  try { drawing.ms = JSON.parse(localStorage.getItem('drawing')) || {}; } catch { /* no storage here */ }
+  const { cpu, gpu } = drawing.ms;
+  drawing.way = drawing.forced || (!cpu || cpu < 18.5 ? 'cpu' : !gpu || gpu < cpu ? 'gpu' : 'cpu');
+}
+function rememberDrawing(ms) { drawing.ms[drawing.way] = ms; try { localStorage.setItem('drawing', JSON.stringify(drawing.ms)); } catch { /* no storage here */ } }
+const context = (c, o) => c.getContext('2d', { willReadFrequently: drawing.way === 'cpu', ...o });
 function sprite(w, h, draw) {
   const c = document.createElement('canvas');
   c.width = max(1, ceil(w)); c.height = max(1, ceil(h));
-  const x = c.getContext('2d');
+  const x = context(c);
   x.imageSmoothingEnabled = false;
   if (draw) draw(x, c);
   return c;
@@ -516,6 +539,18 @@ function digits(str, x, y, o = {}, right = false) {
   let at = right ? x - w - (o.depth || 0) - 2 : x;
   for (const img of all) { ctx.drawImage(img, at, y); at += step(img); }
   return w;
+}
+/** A part of the screen that seldom changes: drawn on its own canvas, and again only when `key` changes. */
+const layers = {};
+function layer(name, key, w, h, x, y, draw) {
+  let l = layers[name];
+  if (!l || l.key !== key || l.w !== w) {
+    if (!l || l.w !== w) l = layers[name] = { c: sprite(w, h), w };
+    l.key = key;
+    const screen = ctx;
+    ctx = l.c.getContext('2d'); ctx.clearRect(0, 0, w, h); draw(); ctx = screen;
+  }
+  ctx.drawImage(l.c, x, y);
 }
 /** o: size (1, 2 or 4), cols (top to bottom bands), depth (3D extrusion), skew. */
 function text(str, o = {}) {
@@ -821,17 +856,22 @@ function moveParts(dt) {
   }
   parts.length = n;
 }
+/** A round dot of s pixels, as one to three rectangles: much faster than an image. */
+function dot(x, y, s, color) {
+  const a = x - (s >> 1), b = y - (s >> 1);
+  if (ctx.fillStyle !== color) ctx.fillStyle = color;
+  if (s < 3) { ctx.fillRect(a, b, s, s); return; }
+  const c = s > 6 ? 2 : 1;
+  ctx.fillRect(a, b + c, s, s - 2 * c); ctx.fillRect(a + c, b, s - 2 * c, s);
+  if (c === 2) ctx.fillRect(a + 1, b + 1, s - 2, s - 2);
+}
 function drawParts(kinds, cam) {
   for (const p of parts) {
     if (!kinds.includes(p.kind)) continue;
     const x = sx(p.x, cam), y = sy(p.y, cam), t = p.life / p.max;
     if (x < -12 || y < -12 || x > W + 12 || y > H + 12) continue;
-    if (p.kind === SNOW) {
-      const s = max(1, round(p.size * (t > 0.8 ? 0.4 + (1 - t) * 3 : t * 1.25)));
-      ctx.drawImage(disc(s, t > 0.4 ? '#ffffff' : t > 0.2 ? '#e2eeff' : '#c2d8fb'), x - (s >> 1), y - (s >> 1));
-    } else if (p.kind === FLAME) {
-      const s = max(1, round(p.size * t)), c = FLAMES[p.color][min(5, floor((1 - t) * 6))];
-      ctx.drawImage(disc(s, c), x - (s >> 1), y - (s >> 1));
+    if (p.kind === SNOW) dot(x, y, max(1, round(p.size * (t > 0.8 ? 0.4 + (1 - t) * 3 : t * 1.25))), t > 0.4 ? '#ffffff' : t > 0.2 ? '#e2eeff' : '#c2d8fb');
+    else if (p.kind === FLAME) { dot(x, y, max(1, round(p.size * t)), FLAMES[p.color][min(5, floor((1 - t) * 6))]);
     } else if (p.kind === SPARK) {
       const s = t > 0.5 ? p.size : 1;
       ctx.fillStyle = t > 0.75 ? '#ffffff' : p.color;
@@ -841,7 +881,7 @@ function drawParts(kinds, cam) {
 }
 
 // Shown at the edge of the picture: ambient snowfall in three depths, moving with the camera.
-const FLAKES = Array.from({ length: 90 }, (_, i) => ({ x: hash(i, 1), y: hash(i, 2), d: 1 + (i % 3) }));
+const FLAKES = Array.from({ length: 60 }, (_, i) => ({ x: hash(i, 1), y: hash(i, 2), d: 1 + (i % 3) }));
 function drawFlakes(cx, cy, n = FLAKES.length) {
   ctx.fillStyle = '#ffffff';
   for (const f of FLAKES.slice(0, n * quality)) {
@@ -1087,7 +1127,7 @@ const gameScene = {
     ctx.beginPath(); ctx.arc(sx(g.x, cam), sy(g.y, cam), RULES.reach, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
     const x = sx(g.x, cam), y = sy(g.y, cam) + round(sin(this.t * 4) * 1.5);
     ctx.globalAlpha = 0.3; // shadow on the snow
-    for (const p of rigParts(this.rig, x + SHADE.x, y + SHADE.y, 0.6)) { const r = p.deer ? 4 : 8; ctx.fillStyle = '#0f1a4a'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.62, 0, 0, TAU); ctx.fill(); }
+    for (const p of rigParts(this.rig, x + SHADE.x, y + SHADE.y, 0.6)) { const s = p.deer ? 8 : 16; put(memo('shade' + s, () => sprite(s, s * 0.62, (c) => c.drawImage(disc(s, '#0f1a4a'), 0, 0, s, ceil(s * 0.62)))), p.x, p.y); }
     ctx.globalAlpha = 1;
     this.clouds(cam);
     drawParts([SNOW], cam);
@@ -1110,21 +1150,20 @@ const gameScene = {
     this.hud(tier);
     if (this.t < 0.6) iris(x, y, ease(this.t / 0.6) * hypot(W, H));
   },
-  /** Houses just lit: a ring of light, and the house pops up. */
+  /** Houses just lit pop up. */
   below(cam) {
-    ctx.lineWidth = 1; ctx.strokeStyle = '#fff2a0';
     for (const h of this.lit) {
       const x = sx(h.x, cam), y = sy(h.y, cam);
       if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
-      ctx.globalAlpha = 1 - h.t; ctx.beginPath(); ctx.arc(x, y, 6 + h.t * 16, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
       put(buildingSprite(h.h, true), x, y + 10, 0.5, 1, 1 + 0.6 * sin(h.t * PI));
     }
   },
   /** Thin clouds between the ground and the sleigh; they pass faster than the ground. */
   clouds(cam) {
+    if (quality < 0.6) return;
     ctx.globalAlpha = 0.22;
     const w = W + 340, h = H + 260;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       const x = hash(i, 90) * w - cam.x * 1.35 + clock * 6, y = hash(i, 91) * h - cam.y * 1.35;
       ctx.drawImage(cloudSprite(i), round(((x % w) + w) % w) - 160, round(((y % h) + h) % h) - 70);
     }
@@ -1141,23 +1180,23 @@ const gameScene = {
   hud(tier) {
     const { g } = this;
     const all = g.town.houses.length, line = (n) => `CADEAUX LIVRÉS : ${n} / ${all}`, o = { size: W > 480 ? 2 : 1 };
-    digits(line(g.delivered), round((W - text(line(all), o).width) / 2), 5, o);
-    digits(clockText(g.time), W - 6, 5, {}, true);
+    layer('count', g.delivered + clockText(g.time), W, 28, 0, 0, () => { digits(line(g.delivered), round((W - text(line(all), o).width) / 2), 5, o); digits(clockText(g.time), W - 6, 5, {}, true); });
     // Bar of the gifts delivered, Mega Man style: four steps per fifth.
     const n = 20, bh = 4, bx = 8, by = 26;
-    ctx.fillStyle = INK; ctx.fillRect(bx, by, 12, n * bh + 3);
-    for (let i = 0; i < n; i++) {
-      const on = floor((g.delivered / all) * n) > i, y = by + 2 + (n - 1 - i) * bh;
-      ctx.fillStyle = on ? (tier === 5 ? `hsl(${(i * 18 + floor(clock * 10) * 36) % 360},100%,65%)` : i >= 12 ? '#ff5cc8' : i >= 8 ? '#ff6a3a' : i >= 4 ? '#ffcb3a' : '#8fe0ff') : '#3a3054';
-      ctx.fillRect(bx + 2, y, 8, bh - 1);
-      if (on) { ctx.fillStyle = '#fff'; ctx.fillRect(bx + 3, y, 2, 1); }
-    }
+    const steps = floor((g.delivered / all) * n);
+    layer('bar', steps + '-' + (tier === 5 ? floor(clock * 10) % 10 : tier), 24, by + n * bh + 4, 0, 0, () => {
+      ctx.fillStyle = INK; ctx.fillRect(bx, by, 12, n * bh + 3);
+      for (let i = 0; i < n; i++) {
+        const on = steps > i, y = by + 2 + (n - 1 - i) * bh;
+        ctx.fillStyle = on ? (tier === 5 ? `hsl(${(i * 18 + floor(clock * 10) * 36) % 360},100%,65%)` : i >= 12 ? '#ff5cc8' : i >= 8 ? '#ff6a3a' : i >= 4 ? '#ffcb3a' : '#8fe0ff') : '#3a3054';
+        ctx.fillRect(bx + 2, y, 8, bh - 1);
+        if (on) { ctx.fillStyle = '#fff'; ctx.fillRect(bx + 3, y, 2, 1); }
+      }
+    });
     put(heartSprite(), bx + 6, by + n * bh + 10, 0.5, 0.5, 1 + this.pop * 0.5);
-    digits(`x${volleyOf(g)}`, bx + 14, by + n * bh + 4, { cols: volleyOf(g) === RULES.volley ? GOLD : ['#fff'] }); // gifts at once
+    layer('volley', volleyOf(g), 40, 16, bx + 14, by + n * bh + 4, () => digits(`x${volleyOf(g)}`, 0, 0, { cols: volleyOf(g) === RULES.volley ? GOLD : ['#fff'] })); // gifts at once
     if (g.combo > 1) {
-      const c = TIER_COLS[tier];
-      digits(String(g.combo), W - 8, 30 - round(this.pop * 3), comboStyle(tier), true);
-      put(text('COMBO', { size: 1, cols: c, skew: 0.18 }), W - 10, 74, 1, 0);
+      layer('combo', g.combo + '-' + tier, 150, 60, W - 150, 28 - round(this.pop * 3), () => { digits(String(g.combo), 142, 2, comboStyle(tier), true); put(text('COMBO', { size: 1, cols: TIER_COLS[tier], skew: 0.18 }), 140, 46, 1, 0); });
     }
     for (const w of this.words) {
       const k = clamp(w.t * 7), out = clamp((w.t - (w.sub ? 1.65 : 1.05)) * 4);
@@ -1322,7 +1361,7 @@ function resize() {
   const nw = max(1, ceil(w / k)), nh = max(1, ceil(h / k));
   if (nw === W && nh === H) return;
   W = canvas.width = nw; H = canvas.height = nh;
-  ctx = canvas.getContext('2d', { alpha: false });
+  ctx = context(canvas, { alpha: false });
   ctx.imageSmoothingEnabled = false;
   if (scene) scene.resize();
 }
@@ -1349,10 +1388,18 @@ function toggleTuning() {
     show();
     return show;
   });
+  const info = make('div', {}, tuning), swap = make('button', { style: 'font:inherit;margin-right:6px' }, tuning);
+  setInterval(() => { info.textContent = `${round(1000 / meter.ms)} images/s, pire ${round(meter.worst)} ms, effets ${round(quality * 100)} %`; swap.textContent = drawing.way === 'cpu' ? 'Dessin : processeur' : 'Dessin : puce graphique'; }, 300);
+  swap.addEventListener('click', () => { // the other way of drawing, at once: everything is painted again
+    drawing.forced = drawing.way === 'cpu' ? 'gpu' : 'cpu'; chooseDrawing(); swap.blur();
+    const c = canvas.cloneNode(); canvas.replaceWith(c); canvas = c; W = H = 0; cache.clear(); for (const k in layers) delete layers[k];
+    prepared = null; quality = 1; resize(); listenCanvas(); setScene(scene === titleScene ? titleScene : gameScene);
+  });
   const reset = make('button', { textContent: 'Par défaut', style: 'font:inherit' }, tuning);
   reset.addEventListener('click', () => { Object.assign(RULES, initial); refresh.forEach((f) => f()); reset.blur(); });
 }
 
+let listenCanvas;
 function listen() {
   addEventListener('resize', resize);
   if (location.hash === '#reglages') toggleTuning();
@@ -1372,12 +1419,13 @@ function listen() {
     const a = (round(atan2(dy, dx) / (PI / 4)) * PI) / 4;
     input.x = round(cos(a)); input.y = round(sin(a));
   };
-  canvas.addEventListener('pointerdown', (e) => {
+  listenCanvas = () => canvas.addEventListener('pointerdown', (e) => {
     const p = at(e);
     input.isTouch = e.pointerType !== 'mouse';
     if (scene !== titleScene && (input.isTouch ? p.x < 62 : p.x > W - 62) && p.y > H - 24) return toggleMute();
     if (scene === gameScene) { const c = pad(); if (input.isTouch && hypot(p.x - c.x, p.y - c.y) < c.out * 1.15) { input.touch = { id: e.pointerId }; steer(p); } } else scene.start();
   });
+  listenCanvas();
   // Browsers only allow sound from a finished tap, not from the first contact.
   addEventListener('pointerup', () => { if (snd.ac && snd.ac.state === 'suspended') snd.ac.resume(); });
   addEventListener('pointermove', (e) => {
@@ -1386,15 +1434,19 @@ function listen() {
   for (const n of ['pointerup', 'pointercancel']) addEventListener(n, (e) => { if (input.touch && input.touch.id === e.pointerId) { input.touch = null; readKeys(); } });
 }
 
+const meter = { ms: 16.7, worst: 16.7 };
 function start(el) {
   canvas = el;
+  chooseDrawing();
   input.isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   resize(); listen(); setScene(titleScene);
   let last = performance.now();
-  let slow = 0;
+  let slow = 0, sum = 0, count = 0;
   const frame = (now) => {
     const ms = now - last, dt = clamp(ms / 1000, 0, 0.05);
     // Under 50 frames per second for a while: fewer particles.
+    if (ms < 250 && scene === gameScene) { sum += ms; if (++count % 300 === 0) rememberDrawing(sum / count); }
+    if (ms < 250) { meter.ms += (ms - meter.ms) * 0.05; meter.worst = max(meter.worst * 0.985, ms); }
     if (ms < 250) slow = clamp(slow + (ms > 20 ? 1 : -0.6), 0, 60);
     if (slow === 60 && quality > 0.3) { quality -= 0.25; slow = 0; }
     last = now; clock += dt;
