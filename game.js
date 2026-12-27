@@ -132,6 +132,7 @@ function makeTown() {
 
 // ───────────────────────────── 2. Rules ─────────────────────────────
 
+const BPM = 186, BEAT = 60 / BPM; // of the music; seconds per beat
 const RULES = {
   speed: 200, // target speed, px/s
   turn: 16, // how fast the reindeer turn, per second
@@ -139,7 +140,7 @@ const RULES = {
   grace: 0.5, // seconds without a direction before the combo ends
   reachStart: 80, // Santa throws a gift to every house within this distance, at level 1
   reach: 180, // the same at level 5; it grows at each level
-  fall: 0.5, // seconds for a gift to reach its house
+  fall: BEAT, // seconds for a gift to reach its house: thrown on a beat, it lands on the next
   lastShare: 0.85, // once this share of the gifts is delivered, Santa throws all the others at once: no hunt for the last houses
   lastTime: 45, // and at this time anyway, seconds: a game lasts less than a minute
 };
@@ -155,7 +156,7 @@ function newGame() {
   return {
     town, x: town.start.x, y: town.start.y, vx: 0, vy: 0, a: 0, drift: 0,
     idle: 0, combo: 0, best: 0, time: 0, moved: false, delivered: 0,
-    gifts: [], hearts: [], events: [], throwT: 0, last: false, done: false,
+    gifts: [], hearts: [], events: [], throwT: 0, beat: 0, clock: 0, quiet: 0, last: false, done: false,
   };
 }
 
@@ -166,8 +167,10 @@ function nextHouse(g) {
   return best;
 }
 
-/** One step of the game. ix, iy: the direction held, each -1, 0 or 1. What happened goes to g.events. */
-function step(g, ix, iy, dt) {
+/** One step of the game. ix, iy: the direction held, each -1, 0 or 1. What happened goes to g.events.
+ *  beat: how many beats of the music have been played; without music, a clock at the same pace. */
+function step(g, ix, iy, dt, beat = g.clock / BEAT) {
+  g.clock += dt;
   const on = ix !== 0 || iy !== 0;
   if (on) g.moved = true;
   if (g.moved && !g.done) g.time += dt;
@@ -194,25 +197,25 @@ function step(g, ix, iy, dt) {
   g.throwT = max(0, g.throwT - dt);
 
   const reach = reachOf(g);
-  let waiting = 0;
-  for (const p of g.gifts) if (p.t < 0) waiting++;
-  for (const h of g.town.houses) {
-    if (!h.state && abs(h.x - g.x) < reach && hypot(h.x - g.x, h.y - g.y) < reach) {
-      h.state = 1;
-      waiting++;
-      g.gifts.push({ h, x: g.x, y: g.y, t: -min(0.5, waiting * 0.025) / RULES.fall }); // one after the other
+  // Gifts leave in volleys, on the beat: one for each house within reach, none if there is no house.
+  g.quiet += dt;
+  if (floor(beat) !== g.beat || g.quiet > 2 * BEAT) { // never wait longer, should the sound stall
+    g.beat = floor(beat); g.quiet = 0;
+    let n = 0;
+    const send = (h, t) => { h.state = 1; g.gifts.push({ h, x: g.x, y: g.y, t }); n++; };
+    for (const h of g.town.houses) if (!h.state && abs(h.x - g.x) < reach && hypot(h.x - g.x, h.y - g.y) < reach) send(h, 0);
+    if (!g.last && (g.delivered >= g.town.houses.length * RULES.lastShare || g.time > RULES.lastTime)) {
+      g.last = true;
+      g.events.push({ e: 'last' });
+      for (const h of g.town.houses) if (!h.state) send(h, -floor(hypot(h.x - g.x, h.y - g.y) / 320)); // ring after ring, one per beat
     }
-  }
-  if (!g.last && (g.delivered >= g.town.houses.length * RULES.lastShare || g.time > RULES.lastTime)) {
-    g.last = true;
-    g.events.push({ e: 'last' });
-    for (const h of g.town.houses) if (!h.state) { h.state = 1; g.gifts.push({ h, x: g.x, y: g.y, t: -(0.1 + hypot(h.x - g.x, h.y - g.y) / 900) / RULES.fall }); } // like a wave, the closest first
+    if (n) { g.throwT = 0.2; g.events.push({ e: 'throw', n }); }
   }
   g.gifts = g.gifts.filter((p) => {
     const before = p.t;
     p.t += dt / RULES.fall;
     if (p.t < 0) return true;
-    if (before <= 0) { p.x = g.x; p.y = g.y; g.throwT = 0.2; g.events.push({ e: 'throw', h: p.h }); }
+    if (before <= 0) { p.x = g.x; p.y = g.y; g.throwT = 0.2; }
     if (p.t < 1) return true;
     const fifth = fifthOf(g);
     p.h.state = 2; g.delivered++;
@@ -261,7 +264,7 @@ function parseSong(song) {
 }
 const TUNE = parseSong(SONG);
 
-const snd = { ac: null, muted: false, energy: 0, step: 0, next: 0, key: 0, playing: false };
+const snd = { ac: null, muted: false, energy: 0, step: 0, count: 0, next: 0, key: 0, playing: false };
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
 
 function initSound() {
@@ -321,7 +324,7 @@ function noise(t, len, vol, freq, o = {}) {
 
 function startMusic(section = 0) {
   if (!snd.ac) return;
-  snd.step = TUNE.starts[section]; snd.next = snd.ac.currentTime + 0.06; snd.playing = true;
+  snd.step = TUNE.starts[section]; snd.count = 0; snd.next = snd.ac.currentTime + 0.06; snd.playing = true;
   if (!section) snd.key = 0;
 }
 function musicTick() {
@@ -329,9 +332,9 @@ function musicTick() {
   if (!snd.playing || ac.state !== 'running') return;
   if (snd.next < ac.currentTime - 0.2) snd.next = ac.currentTime + 0.05;
   while (snd.next < ac.currentTime + 0.2) {
-    const len = 30 / 186;
+    const len = BEAT / 2;
     playStep(snd.step, snd.next, len);
-    snd.next += len;
+    snd.next += len; snd.count++;
     if (++snd.step >= TUNE.lead.length) { snd.step = TUNE.starts[1]; snd.key = (snd.key + 2) % 6; } // up a tone each time round
   }
 }
@@ -362,11 +365,18 @@ function playStep(i, t, len) {
   if (i === TUNE.starts[1] || i === TUNE.starts[2]) noise(t, 0.9, 0.2, 5000, { out });
 }
 
+/** Beats of the music heard so far; a clock at the same pace while there is no sound. */
+function beatNow() {
+  const { ac } = snd;
+  if (!snd.playing || !ac || ac.state !== 'running') return clock / BEAT;
+  return max(0, snd.count / 2 - (snd.next - ac.currentTime + (ac.outputLatency || 0)) / BEAT);
+}
+
 const PENTA = [0, 2, 4, 7, 9];
 const sfx = {
   now: () => snd.ac.currentTime,
   start() { const t = this.now(); [60, 64, 67, 72, 76, 79, 84].forEach((m, i) => tone('p25', hz(m), t + i * 0.05, 0.12, 0.2)); noise(t + 0.35, 0.7, 0.3, 400, { type: 'bandpass', to: 5000 }); },
-  throw() { const t = this.now(); tone('p50', 420, t, 0.08, 0.04, { to: 1100 }); },
+  throw(g, e) { const t = this.now(), v = min(1, 0.4 + e.n / 20); tone('p50', 380, t, 0.1, 0.09 * v, { to: 1300 }); noise(t, 0.08, 0.16 * v, 1800, { type: 'bandpass', to: 5000 }); },
   land(g) { const t = this.now(), n = floor(g.combo / 6) % 15, m = 72 + snd.key + PENTA[n % 5] + 12 * floor(n / 10); tone('p25', hz(m), t, 0.07, 0.09); tone('p25', hz(m + 7), t + 0.04, 0.1, 0.09); },
   heart() { const t = this.now(); tone('p12', 620, t, 0.09, 0.06, { to: 1560 }); },
   tier(g, e) { const t = this.now(); [0, 4, 7, 12, 16, 19].forEach((m, i) => tone('p25', hz(60 + snd.key + e.tier * 2 + m), t + i * 0.035, 0.12, 0.17)); noise(t, 0.5, 0.35, 500, { type: 'bandpass', to: 6000 }); tone('sine', 120, t, 0.35, 0.6, { to: 34 }); },
@@ -498,8 +508,8 @@ function slanted(g, s, k = 0.8) {
 const toSprite = (g, tint) => sprite(g[0].length, g.length, (x) => g.forEach((row, j) => row.forEach((c, i) => { if (c) { x.fillStyle = tint || c; x.fillRect(i, j, 1, 1); } })));
 
 const SANTA = { // in flight, down to the belt
-  side: ['.....RRRRR....', '...RRRRRRRR...', 'WWRRooRRRRRR..', 'WWWrRRRRRRRR..', '.wwWWWWWWWWWW.', '...wWWWWWWWWWw', '..HWHsWWssWW..', '..WHHssnssns..', '.HWWHssnssnss.', '..HWHpssssSSp.', '..WHWWWWWWWWW.', '...HWWWWrWWWWW', '..RRwWWWWWWWW.', '.RRRRwWWWWWWR.', 'RRRRRRwWWWWRRR', 'RRrRRRRwWWRRgg', 'RRrRRRRRRRRRgg', 'ggnnnnnyyynnn.'],
-  front: ['..WW.RRRRR....', '.WWWRRRoRRR...', '..wrRRRRoRRR..', '..RRRRRRRRRRR.', '.WWWWWWWWWWWWW', '.wWWWWWWWWWWWw', '.WHsWWsssWWsHW', '.HWssnsssnssWH', '.WHssnsssnssHW', '.HWpssSSSsspWH', '..WWWWWWWWWWW.', '..WWWWWrWWWWW.', '.RwWWWWWWWWWwR', 'RRRwWWWWWWWwRR', 'RRRRwWWWWWwRRR', 'RRrRRwWWWwRrRR', 'ggrRRRRWRRRrgg', 'ggnnnnyyynnngg'],
+  side: ['.....RRRRR....', '...RRRRRRRR...', 'WWRRooRRRRRR..', 'WWWrRRRRRRRR..', '.wwWWWWWWWWWW.', '...wWWWWWWWWWw', '..HWHsWWssWW..', '..WHHssnssns..', '.HWWHssnssnss.', '..HWHppsssSSp.', '..WHWWWWWWWWW.', '...HWWnRRRnWWW', '..RRwWWnnnWWW.', '.RRRRwWWWWWWRR', 'RRRRRRwWWWWRRRR', 'RRrRRRRwWWRRRgg', 'RRrRRRRRRRRRRgg', 'ggnnnnnnyyynnnn'],
+  front: ['..WW.RRRRR....', '.WWWRRRoRRR...', '..wrRRRRoRRR..', '..RRRRRRRRRRR.', '.WWWWWWWWWWWWW', '.wWWWWWWWWWWWw', '.WHsWWsssWWsHW', '.HWssnsssnssWH', '.WHssnsssnssHW', '.HWppsSSSsppWH', '..WWWWWWWWWWW.', '..WWWnRRRnWWW.', '.RwWWWnnnWWWwR', 'RRRwWWWWWWWwRR', 'RRRRwWWWWWwRRR', 'RRrRRwWWWwRrRR', 'ggrRRRRWRRRrgg', 'ggnnnnyyynnngg'],
   back: ['....RRRRR.....', '...RRRRRRRWW..', '..RRRRRRRrWWW.', '..RRRRRRRRrw..', '.WWWWWWWWWWWW.', '.wWWWWWWWWWWw.', '..HWHWWHWWHW..', '..WWHWWHWHWW..', '..HWWHWWHWWH..', '..WHWWHWWHWW..', '...WHWWHWWH...', '..RRHWWHWHRR..', '.RRRRRRRRRRRR.', 'RRRrRRRRRRrRRR', 'RRRrRRRRRRrRRR', 'RRrRRRRRRRRrRR', 'ggrRRRRRRRRrgg', '.gnnnnnnnnnng.'],
 };
 const SACK = ['..ggy...RRy.', '..ggyg.WRRW.', '.GggyggWRRW.', '...tttttt...', '..tttttttt..', '.tttttttttt.', '.tTttttttttt', 'ttTttttttttt', 'tTTttttttttT', 'tTTtttttttTT', '.TTTttttTTT.'];
@@ -517,14 +527,15 @@ const DEER = {
 // Eight directions: 0 right, then clockwise by an eighth of a turn.
 const dir8 = (a) => ((round(a / (PI / 4)) % 8) + 8) % 8;
 const slim = (g) => outlined(art(g));
-function sleighArt(d, up) {
-  if (d > 2 && d < 6) return mirrored(sleighArt([1, 0, 7][d - 3], up));
+/** sway: -1, 0 or 1, how Santa leans to the music. */
+function sleighArt(d, up, sway = 0) {
+  if (d > 2 && d < 6) return mirrored(sleighArt([1, 0, 7][d - 3], up, -sway));
   const g = grid(57, 54), X = 28, Y = 35, put = (o, x, y) => stamp(g, o, X + x, Y + y), side = art(SLEIGH.side), arm = () => up && put(slim(['gg.', 'ggg', '.RR', '.RR', 'RRR', 'RR.']), 6, d === 0 ? -20 : -22);
-  if (d === 0) { put(slim(SACK), -14, -12); put(slim(SANTA.side), -4, -21); arm(); put(outlined(side), -16, -5); }
-  if (d === 1) { put(slim(SACK), -15, -17); put(slim(SANTA.side), -6, -22); arm(); put(outlined(slanted(side, 0.42, 0.78)), -13, -11); }
-  if (d === 2) { put(slim(SANTA.front), -8, -21); arm(); put(slim(SLEIGH.front), -11, -4); }
-  if (d === 6) { put(slim(SANTA.back), -8, -24); arm(); put(slim(SACK), -7, -12); put(slim(SLEIGH.back), -11, -4); }
-  if (d === 7) { put(slim(SANTA.back), -4, -25); arm(); put(slim(SACK), -13, -14); put(outlined(slanted(side, -0.42, 0.78)), -13, -14); }
+  if (d === 0) { put(slim(SACK), -14, -12); put(slim(SANTA.side), -4 + sway, -21 + abs(sway)); arm(); put(outlined(side), -16, -5); }
+  if (d === 1) { put(slim(SACK), -15, -17); put(slim(SANTA.side), -6 + sway, -22 + abs(sway)); arm(); put(outlined(slanted(side, 0.42, 0.78)), -13, -11); }
+  if (d === 2) { put(slim(SANTA.front), -8 + sway, -21 + abs(sway)); arm(); put(slim(SLEIGH.front), -11, -4); }
+  if (d === 6) { put(slim(SANTA.back), -8 + sway, -24 + abs(sway)); arm(); put(slim(SACK), -7, -12); put(slim(SLEIGH.back), -11, -4); }
+  if (d === 7) { put(slim(SANTA.back), -4 + sway, -25 + abs(sway)); arm(); put(slim(SACK), -13, -14); put(outlined(slanted(side, -0.42, 0.78)), -13, -14); }
   return g;
 }
 function deerArt(d, f) {
@@ -534,7 +545,7 @@ function deerArt(d, f) {
   return stamp(grid(27, 30), o, (27 - o[0].length) >> 1, (30 - o.length) >> 1);
 }
 const GHOST = '#ff8a3a';
-const sleighSprite = (a, up, tint) => memo('s' + [dir8(a), up, tint], () => toSprite(sleighArt(dir8(a), up), tint));
+const sleighSprite = (a, up, tint, sway = 0) => memo('s' + [dir8(a), up, tint, sway], () => toSprite(sleighArt(dir8(a), up, sway), tint));
 const deerSprite = (a, f, tint) => memo('d' + [dir8(a), f % 2, tint], () => toSprite(deerArt(dir8(a), f), tint));
 
 // The title: drawn small, then doubled with the diagonals kept smooth.
@@ -552,12 +563,14 @@ function doubled(g) {
   return out;
 }
 const HERO = {
-  santa: [
-    '...............RRRR...............', '.............RRRRRRR..............', '...........RRRRRooRRR.............', '.........RRRRRRRRooRRR............', '......WWRRRrrRRRRRRRRR............', '.....WWWWrr.rRRRRRRRRRR...........', '.....WWWw...rRRRRRRRRRR...........', '......ww...WWWWWWWWWWWWW..........',
-    '..........WWWWWWWWWWWWWWW.........', '..........wwwwwwwwwwwwwww.........', '........WHWWsssssssssss...........', '.......WWHWWhsWWWssWWWs...........', '......WHWWHWhsssssssssss..........', '......WWHWWHhssnnssnnsss..........', '.....WHWWHWWhssnnssnnssss.........', '.....WWHWWHWssssssssSSSSs.........', '......WHWWHWspppsssspSSSp.........',
-    '.....WWWHWWWWpWWWWWWWSWWWWW.......', '......WHWWWWWWWWWWWWWWWWWWWW......', '.....WHWWWHWWWWwwwRRwwWWWWW.......', '......hWWhWWWWWWWWWWWWWWWWW.......', '.....RRhWhWWWWWWWWWWWWWWWWRR......', '...RRRRRrwWWHWWWWWWWHWWWWwRRRR....', '..RRRRRRRrwWWHWWWWWHWWWWwRRRRRR...', '..RRRRRRRRrwWWHWWWHWWWWwRRRRRRRR..',
-    '.RRRRrRRRRRrwWWWWWWWWWwRRRRRrRRRR.', '.RRRr.rRRRRRrwWWWWWWWwRRRRRr.rRRR.', 'RRRr...rRRRRRrwWWWWWwRRRRRRr..rRRR', 'RRRr...rRRRRRRrwWWWwRRRRRRRr..rRRR', 'RRRRr..rRRRRRRRrwWwRRRRRRRRr.rRRRR', '.RRRRr.rRRRRRRRRwWRRRRRRRRRrrRRRR.', '..RRRWWgrRRRRRRRWWRRRRRRRRrgWWRR..', '...RRWWggRRRRRRRWWRRRRRRRRggWWR...', '.....wwggnnnnnnyyyynnnnnnnggw.....', '........gnnnnnnynnynnnnnnng.......', '.........nnnnnnyyyynnnnnnn........',
-    '........RRRRRRRRWWRRRRRRRRR.......', '........RRRRRRRRWWRRRRRRRRR.......', '.......rRRRRRRRRWWRRRRRRRRRR......', '.......WWWWWWWWWWWWWWWWWWWWW......', '.......WWWWWWWWWWWWWWWWWWWWW......', '.......wwwwwwwwwwwwwwwwwwwww......', '.........rRRRRR.....RRRRRr........', '.........rRRRRR.....RRRRRr........', '.........rRRRRR.....RRRRRr........', '.........WWWWWWW...WWWWWWW........', '.........wwwwwww...wwwwwww........', '.........nnNnnn....nnNnnn.........', '.........nnNnnnn...nnNnnnnn.......', '.........nnnnnnnn..nnnnnnnnn......'],
+  head: [
+    '..................RRRRR..................', '...............RRRRRRRRR.................', '.............RRRRRRRooRRR................', '...........RRRRRRRRRRooRRR...............', '........WWRRRrrRRRRRRRRRRR...............', '.......WWWWrr.rRRRRRRRRRRRR..............', '.......WWWw..WWWWWWWWWWWWWWW.............', '........ww..WWWWWWWWWWWWWWWWW............', '............wwwwwwwwwwwwwwwww............',
+    '..........HWWssssssssssssssWWH...........', '.........HWWWhssWWWsssWWWsshWWH..........', '........WWHWWhsssssssssssssshWWW.........', '........HWHWWssnnnsssssnnnssWWHW.........', '........WWWHWsnnsnnsssnnsnnsWHWW.........', '.........WHWspppssSSSSssspppWHW..........', '........HWWWspppsSSSSSSsspppWWWH.........', '.........HWWWWWWWSSSSSWWWWWWWWH..........', '..........WWWWWWWWWSWWWWWWWWWW...........', '.........WWWWwWWWWWWWWWWWwWWWWW..........',
+    '.........WWWWWnRRRRRRRRRnWWWWWW..........', '.........WWWWWnRRRRRRRRRnWWWWWW..........', '.........WWWWWWnRooooRRnWWWWWWW..........', '..........WWWWWWnnnnnnnWWWWWWW...........', '..........WWWHWWWWWWWWWWWHWWWW...........', '...........WWWHWWWWWWWWWHWWWW............', '............WWWWHWWWWWHWWWWW.............', '..............wWWWWWWWWWWWw..............', '................wwWWWWWww................'],
+  body: [
+    '.......RRRRRRRRRRRRRRRRR.......', '.....RRRRRRRRRRRRRRRRRRRRR.....', '....RRRRRRRRRRRWRRRRRRRRRRR....', '...RRRRRRRRRRRWWWRRRRRRRRRRR...', '..RRRRRRRRRRRRWWWRRRRRRRRRRRR..', '..RRRoRRRRRRRRWWWRRRRRRRRRRRR..', '.RRRooRRRRRRRRWWWRRRRRRRRRRRRR.', '.RRooRRRRRRRRRWWWRRRRRRRRRRRRR.', 'RRRoRRRRRRRRRRWWWRRRRRRRRRRRRRR', 'RRRRRRRRRRRRRRWWWRRRRRRRRRRRRRr', 'RRRRRRRRRRRRRRWWWRRRRRRRRRRRRRr', 'nnRRRRRRRRRRRRWWWRRRRRRRRRRRRnn', 'nnnnnRRRRRRRRRWWWRRRRRRRRRnnnnn', '.nnnnnnnnnnyyyyyyyyynnnnnnnnnn.',
+    '..rrnnnnnnnynnnnnnnynnnnnnnrr..', '..RRRrrnnnnynnnnnnnynnnnrrRRR..', '..RRRRRRRRRyyyyyyyyyRRRRRRRRR..', '..rRRRRRRRRRRRWWWRRRRRRRRRRRr..', '..WWWWWWWWWWWWWWWWWWWWWWWWWWW..', '..WWWWWWWWWWWWWWWWWWWWWWWWWWW..', '..wwwwwwwwwwwwwwwwwwwwwwwwwww..', '.....RRRRRRRR.....RRRRRRRR.....', '.....WWWWWWWW.....WWWWWWWW.....', '.....wwwwwwww.....wwwwwwww.....', '.....nnnnnnnn.....nnnnnnnn.....', '....nnNnnnnnn.....nnNnnnnnn....', '....nnnnnnnnn.....nnnnnnnnn....'],
+  arm: ['..ggg.......', '.ggggg......', 'gggggg.gg...', 'gggggggg....', '.gggGGg.....', '.WWWWWWW....', '.WWWWWWW....', '.wwwwwww....', '..RRRRRR....', '..RRRRRRR...', '..rRRRRRRR..', '...RRRRRRRR.', '...rRRRRRRRR', '....rRRRRRRR', '.....rRRRRRR', '......rrRRRR'],
   sleigh: [
     '.yyyy.......................................', 'yyRRyy...................................yyy', 'yRRRRy..................................yRRy', '.yRRRRy................................yRRRy', '.yRRRRRyy.............................yRRRy.', '..yRRRRRRyyyyyyyyyyyyyyyyyyyyyyyyyyyyyRRRRy.', '..yRooooooooooooooooooooooooooooooooooRRRy..', '..yRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRy..', '..yRRRRRRyRRRRRRRRyRRRRRRRRyRRRRRRRRyRRRy...', '...yRRRRyyyRRRRRRyyyRRRRRRyyyRRRRRRyyyRRy...', '...yRRRRRyRRRRRRRRyRRRRRRRRyRRRRRRRRyRRy....', '....yrRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRry.....', '.....yyrrrrrrrrrrrrrrrrrrrrrrrrrrrrryy......', '.......yyyyyyyyyyyyyyyyyyyyyyyyyyyyy........', '..........Y..........Y..........Y.........y.', '..........Y..........Y..........Y.........yy', '.........YY.........YY.........YY........yyy', '.yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy.', 'yYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY..'],
   sack: ['...ggygg....RRWRR.', '...ggygg....RRWRR.', '..WyyyyyW...WWWWW.', '...ggygg.ooyRRWRR.', '...GGyGG.ooyRRWRR.', '....TttttttttttT..', '...tttttttttttttt.', '..ttttttttttttttt.', '..tttttttttttttttt', '.tttTtttttttttTttt', '.ttTtttttttttttTtt', 'tttTttttttttttttTt', 'ttTttttttttttttttt', 'tTTtttttttttttttTt', 'tTTTtttttttttttTTt', '.TTTTttttttttTTTT.'],
@@ -565,11 +578,15 @@ const HERO = {
     '.................e.....e.....', '..............e..e.....e..e..', '..............e..ee...ee..e..', '..............ee.ee...ee.ee..', '...............eeee...eeee...', '.................eE...Ee.....', '..............b...bbbbb......', '.............bbb.bbbbbbb.....', '..............bbbbbbbbbbb....', '................bbbbbnnbbb...', '................bbbbbnnbbbb..', '................bbbbbbbbeeeRR', '................bbbppbeeeeeRR', '...............bbbbbbeeeeee..', '...............bbbbbbBeeee...',
     '.WW...........bbbbbbB........', 'WWWWbbbbbbbbbbRRRRRRR........', 'WWWbbbbbbbbbbbrRRRRyy........', '.wbbbbbbbbbbbbbbbbbyy........', '..bbbbbbbbbbbbbbbbbb.........', '..bbbbbbbbbbbbbbbbbb.........', '..bbbbbbbbbbbbbbbbbB.........', '..BbbbeeeeeeeebbbbB..........', '..BBBBBeeeeeBBBBBB...........', '..bbBB......BBbbB............', '..bbB.B......B.bb............', '..bb..B......B.bb............', '..bb..B......B.bb............', '..bb..B......B.bb............', '..nn..n......n.nn............', '..nn...........nn............'],
 };
-/** Santa proudly standing on his sleigh, his scarf in the wind; frame f of 6. */
+/** Santa dancing on his sleigh: he leans from side to side in 8 frames, two beats, his arms up in turn. */
 const heroSprite = (f) => memo('hero' + f, () => {
-  const g = grid(68, 72), scarf = grid(26, 16);
-  for (let i = 0; i < 24; i++) { const y = 6 + round(sin((f / 6) * TAU + i * 0.38) * i * 0.13 - i * 0.1); for (let j = 0; j < 4; j++) if (scarf[y + j] && !(i > 21 && j % 2)) scarf[y + j][25 - i] = INKS[(i >> 2) % 2 ? 'W' : j > 2 ? 'G' : 'g']; }
-  stamp(g, slim(HERO.sack), 10, 41); stamp(g, outlined(scarf), 0, 15); stamp(g, slim(HERO.santa), 19, 4); stamp(g, slim(HERO.sleigh), 9, 50);
+  const g = grid(68, 72), santa = grid(68, 72), s = sin((f / 8) * TAU), dip = f % 4 === 0 ? 1 : 0, arm = slim(HERO.arm), lift = round(s * 2);
+  stamp(santa, arm, 6, 20 + lift); stamp(santa, mirrored(arm), 44, 20 - lift);
+  stamp(santa, slim(HERO.body), 16, 28); stamp(santa, slim(HERO.head), 11, 6 + dip);
+  stamp(g, slim(HERO.sack), 6, 41);
+  // The feet stay, the rest leans; the hips go the other way.
+  santa.forEach((row, y) => { const up = max(0, 54 - y) / 48; stamp(g, [row], round(s * (4.5 * up * up - 1.6 * sin(min(1, up * 2.2) * PI))), y); });
+  stamp(g, slim(HERO.sleigh), 9, 50);
   return toSprite(doubled(g));
 });
 const heroDeer = () => memo('heroDeer', () => toSprite(doubled(slim(HERO.deer))));
@@ -854,7 +871,7 @@ const titleScene = {
     put(text('NOËL', { size: big, cols: ICE, depth: big, skew: 0.18, side: '#23308e' }), lx + 3 * big, ly + 9.5 * big + drop(0.35));
     if (this.t > 0.8 && (this.go ? this.go * 12 : this.t * 1.7) % 1 < 0.65) put(text(input.isTouch ? 'TOUCHE POUR DÉCOLLER' : 'APPUIE SUR ENTRÉE', { cols: GOLD, size: land ? 2 : 1 }), lx, land ? H * 0.56 : H * 0.345);
     if (this.t > 1) put(text(input.isTouch ? '8 FLÈCHES POUR PILOTER' : 'FLÈCHES OU ZQSD : 8 DIRECTIONS', {}), land ? lx : W / 2, land ? H * 0.56 + 20 : H * 0.345 + 16);
-    const cam = { x: W / 2, y: H / 2, z: 1 }, s = this.sleigh(), f = floor(this.t * 9) % 6;
+    const cam = { x: W / 2, y: H / 2, z: 1 }, s = this.sleigh(), f = floor(beatNow() * 4) % 8;
     drawParts([SNOW, FLAME], cam);
     // Two pairs of reindeer, the far one first.
     for (const side of [-1, 1]) {
@@ -889,7 +906,7 @@ function rigParts(r, x, y, k = 1) {
   return out.sort((a, b) => a.y - b.y);
 }
 function drawRig(r, x, y, o = {}) {
-  const { k = 1, tint, up = false, run = 0 } = o, list = rigParts(r, x, y, k), hop = (p) => (tint ? 0 : max(0, sin(run * TAU + p.ph * 1.6)) * 2 * k);
+  const { k = 1, tint, up = false, run = 0, sway = 0 } = o, list = rigParts(r, x, y, k), hop = (p) => (tint ? 0 : max(0, sin(run * TAU + p.ph * 1.6)) * 2 * k);
   if (!tint && k === 1) {
     ctx.strokeStyle = '#7a2a3e'; ctx.lineWidth = 1; ctx.beginPath();
     for (const p of list) if (p.deer) { ctx.moveTo(round(x + cos(r.a1) * 13) + 0.5, round(y + sin(r.a1) * 11 - 5) + 0.5); ctx.lineTo(round(p.x) + 0.5, round(p.y - hop(p) - 4) + 0.5); }
@@ -897,7 +914,7 @@ function drawRig(r, x, y, o = {}) {
   }
   for (const p of list) {
     if (p.deer) put(deerSprite(p.a, tint ? 0 : floor(run * 4 + p.ph) % 4, tint), p.x, p.y - hop(p), 0.5, 0.56, k);
-    else put(sleighSprite(p.a, up, tint), p.x, p.y, 0.5, 35 / 54, k);
+    else put(sleighSprite(p.a, up, tint, sway), p.x, p.y, 0.5, 35 / 54, k);
   }
 }
 
@@ -937,7 +954,7 @@ const gameScene = {
   update(dt) {
     const { g } = this;
     this.t += dt;
-    step(g, input.x, input.y, dt);
+    step(g, input.x, input.y, dt, beatNow());
     for (const e of g.events.splice(0)) this.react(e);
     snd.energy = tierOf(g) / 5;
     moveRig(this.rig, g.a, dt);
@@ -1002,7 +1019,7 @@ const gameScene = {
     const cam = { x: this.cam.x + round(rnd(q, -q)), y: this.cam.y + round(rnd(q, -q)), z: 1 };
     drawWorld(this.scenery, cam);
     this.below(cam);
-    ctx.globalAlpha = tuning && !tuning.hidden ? 1 : 0.28 + 0.6 * this.flash; ctx.strokeStyle = '#ffe9a0'; ctx.lineWidth = 1 + this.flash * 2; // how far Santa throws
+    ctx.globalAlpha = tuning && !tuning.hidden ? 1 : 0.2 + 0.35 * (1 - (beatNow() % 1)) ** 2 + 0.4 * this.flash; ctx.strokeStyle = '#ffe9a0'; ctx.lineWidth = 1 + this.flash * 2; // how far Santa throws
     ctx.beginPath(); ctx.arc(sx(g.x, cam), sy(g.y, cam), this.reach, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
     const x = sx(g.x, cam), y = sy(g.y, cam) + round(sin(this.t * 4) * 1.5);
     ctx.globalAlpha = 0.3; // shadow on the snow
@@ -1013,7 +1030,7 @@ const gameScene = {
     if (tier >= 4 && quality > 0.6) for (const s of this.ghosts) { ctx.globalAlpha = 0.4 * (1 - s.t); drawRig(s, sx(s.x, cam), sy(s.y, cam), { tint: GHOST }); ctx.globalAlpha = 1; }
     if (tier >= 3) add(glow(40 + tier * 5, tier === 5 ? `hsl(${floor(clock * 6) * 40 % 360},100%,60%)` : '#ff7a2e'), x, y, 0.55 + 0.2 * sin(this.t * 18));
     drawParts([FLAME], cam);
-    drawRig(this.rig, x, y, { up: g.throwT > 0 && floor(this.t * 9) % 2 === 0, run: this.run });
+    drawRig(this.rig, x, y, { up: g.throwT > 0, run: this.run, sway: round(sin(beatNow() * PI)) });
     if (tier >= 4) add(glow(30, '#fff2a0'), x, y - 4, 0.35 + 0.15 * sin(this.t * 24));
     if (this.pop > 0) add(glow(34, '#ff5a7a'), x, y - 4, this.pop * 0.6);
     // Gifts shrink as they fall, hearts grow as they come up.
@@ -1327,7 +1344,7 @@ function start(el) {
   let i = 0;
   const warm = () => {
     const a = (i % 8) * (PI / 4);
-    [() => deerSprite(a, 0), () => deerSprite(a, 1), () => sleighSprite(a, false), () => sleighSprite(a, true), () => { deerSprite(a, 0, GHOST); sleighSprite(a, false, GHOST); }][floor(i / 8) % 5]();
+    [() => { deerSprite(a, 0); deerSprite(a, 1); }, ...[-1, 0, 1].flatMap((sway) => [false, true].map((up) => () => sleighSprite(a, up, undefined, sway))), () => { deerSprite(a, 0, GHOST); sleighSprite(a, false, GHOST); }][floor(i / 8) % 8]();
     if (i < 60) text(String(i % 10), comboStyle(floor(i / 10))); else if (i < 66) bigWord(TIER_TEXT[i - 60] || ["C'EST PARTI !", 'BOUQUET FINAL !'][i - 60], i > 61 ? TIER_COLS[i - 60] : GOLD);
     if (++i < 66) setTimeout(warm, 12);
   };

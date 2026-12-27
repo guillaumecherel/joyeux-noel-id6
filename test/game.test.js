@@ -76,6 +76,18 @@ test('a house nearby gets a gift, then its heart joins the combo', () => {
   assert.ok(g.combo > 0 && h.state === 2);
 });
 
+test('gifts leave in volleys on the beat of the music, and only if a house is within reach', () => {
+  const g = newGame(), volleys = [];
+  g.x = -300; g.y = 0;
+  for (let i = 0; i < 180; i++) { step(g, 1, 0, DT, i / 20); for (const e of g.events.splice(0)) if (e.e === 'throw') volleys.push([i, e.n]); } // 3 beats a second
+  assert.ok(volleys.length > 5 && volleys.every(([i]) => i % 20 === 0), 'on the beat');
+  assert.ok(Math.max(...volleys.map(([, n]) => n)) > 5, 'many at once');
+  const alone = newGame();
+  alone.y = -600;
+  for (let i = 0; i < 180; i++) step(alone, 0, 0, DT, i / 20);
+  assert.equal(alone.gifts.length + alone.delivered + alone.events.length, 0);
+});
+
 test('the combo lasts while a direction is held, and half a second more', () => {
   const g = newGame();
   g.y = -700; g.combo = 7; // away from the houses
@@ -117,7 +129,7 @@ test('Santa throws all the remaining gifts once most of them are delivered', () 
   const g = newGame(), hs = g.town.houses, n = Math.ceil(hs.length * RULES.lastShare);
   for (const h of hs.slice(0, n)) h.state = 2;
   g.delivered = n;
-  step(g, 0, 0, DT);
+  run(g, 0, 0, 0.4); // on the next beat
   assert.ok(g.last && !nextHouse(g));
   run(g, 0, 0, 6);
   assert.ok(g.done && g.delivered === hs.length);
