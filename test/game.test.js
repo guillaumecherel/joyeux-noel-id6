@@ -29,9 +29,15 @@ test('the town gets denser: one house in sight, then three, then five, then more
   for (const kind of ['mairie', 'eglise', 'ecole', 'pompiers', 'police', 'magasin']) assert.ok(houses.some((h) => h.kind === kind), kind);
 });
 
-test('every part of the message has houses', () => {
-  const { houses } = makeTown(), message = houses.filter((h) => h.msg);
-  for (const [x, y] of get('messagePoints')()) assert.ok(message.some((h) => Math.hypot(h.x - x, h.y - y) < 30), `${x | 0}, ${y | 0}`);
+test('the houses are at random, and the lights of those near the message write it without holes', () => {
+  const { houses } = makeTown(), points = get('messageCurves')().flat(), message = houses.filter((h) => h.msg);
+  for (const [x, y] of points) assert.ok(message.some((h) => Math.hypot(h.mx - x, h.my - y) < 25), `hole at ${x | 0}, ${y | 0}`);
+  const moves = message.map((h) => Math.hypot(h.x - h.mx, h.y - h.my));
+  assert.ok(Math.max(...moves) < 60, `a light moves by ${Math.max(...moves).toFixed()} px`);
+  // In play nothing gives the letters away: houses are not closer together there than just beside.
+  const count = (dx, dy) => houses.filter((h) => points.some(([x, y]) => Math.hypot(h.x - x - dx, h.y - y - dy) < 10)).length;
+  const beside = [[25, 0], [-25, 0], [0, 25], [0, -25]].map(([x, y]) => count(x, y)).reduce((a, b) => a + b) / 4;
+  assert.ok(Math.abs(count(0, 0) / beside - 1) < 0.2, `${count(0, 0)} houses on the strokes, ${beside} beside`);
 });
 
 test('the sleigh accelerates to its target speed, and skids when it turns', () => {
@@ -104,7 +110,7 @@ function fly(react, steer) {
 test('a game lasts less than a minute, whatever the player does', () => {
   for (const react of [0.15, 0.25, 0.5]) { const t = fly(react); assert.ok(t > 30 && t < 50, `${t.toFixed()} s`); console.log(`reacting in ${react} s: flown in ${t.toFixed()} s`); }
   const lost = fly(0.5, (t) => Math.floor(t) * (Math.PI / 4)); // flying in circles, far from the town
-  assert.ok(lost < 58, `${lost.toFixed()} s`);
+  assert.ok(lost < 53, `${lost.toFixed()} s`);
 });
 
 test('Santa throws all the remaining gifts once most of them are delivered', () => {

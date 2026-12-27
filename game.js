@@ -23,6 +23,7 @@ const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = Math.i
 // ───────────────────────────── 1. Town ─────────────────────────────
 
 const UNIT = 66; // world pixels per letter unit (an "o" is 2 units high)
+const INK_WIDTH = 0.3; // houses this close to a stroke (in units) belong to the message
 const SUBURB = 130; // how far houses go beyond the message, px
 
 // The message, hidden in the middle of the town. Baseline at y = 0, y down. A stroke is a list of smooth curves
@@ -78,8 +79,8 @@ function spline(pts, every) {
   return out;
 }
 
-/** The strokes of the message as points in the world, its centre at 0, 0. */
-const messagePoints = () => LINES.flatMap((line) => line.strokes.flatMap((curves) => curves.flatMap((c) => spline(c.map((v, i) => (i % 2 ? v + line.y - 1.3 : v + line.x - 8) * UNIT), 6))));
+/** The curves of the message, each a list of points in the world, its centre at 0, 0. */
+const messageCurves = () => LINES.flatMap((line) => line.strokes.flatMap((curves) => curves.map((c) => spline(c.map((v, i) => (i % 2 ? v + line.y - 1.3 : v + line.x - 8) * UNIT), 6))));
 
 /** Distance between neighbours at a point: tight in the centre, then looser and looser outside. */
 function spacing(x, y) {
@@ -100,8 +101,6 @@ function makeTown() {
   // On the way: one house, then three, then five.
   const start = { x: edge - 1270, y: 40 };
   for (const [x, y] of [[200, 10], [500, -50], [560, 40], [490, 75], [880, -70], [945, 10], [885, 85], [1000, -45], [1010, 90]]) add(start.x + x, start.y + y);
-  // Houses of the message first, unevenly along its strokes. The rest of the town then hides them.
-  messagePoints().forEach(([x, y], k) => { const a = x + 11 * (hash(k, 31) - 0.5), b = y + 11 * (hash(k, 32) - 0.5); if (free(a, b, 20)) { add(a, b); houses.at(-1).msg = true; } });
   // Public buildings, few and apart. The town hall is as close to the middle as possible.
   const apart = (x, y) => free(x, y, 23) && houses.every((p) => !p.kind || hypot(p.x - x, p.y - y) > 170);
   for (let k = 0; ; k++) { const x = 6 * sqrt(k) * cos(k * 2.4), y = 6 * sqrt(k) * sin(k * 2.4); if (apart(x, y)) { add(x, y, 'mairie'); break; } }
@@ -112,6 +111,19 @@ function makeTown() {
     const far = k % 4 === 3, x = (hash(k, 21) * 2 - 1) * (far ? w + SUBURB : w), y = (hash(k, 22) * 2 - 1) * (far ? h + SUBURB : h);
     if (hypot(max(0, abs(x) - w), max(0, abs(y) - h)) < SUBURB && free(x, y, spacing(x, y))) add(x, y);
   }
+  // The houses that happen to be near a stroke of the message will blink out of step with the others. In the finale
+  // their lights slide a little (to mx, my), onto the stroke and more evenly along it (6 points, 36 px at most): chance leaves no hole in a letter.
+  const curves = messageCurves(), near = curves.map(() => []), reach = (INK_WIDTH * UNIT) ** 2;
+  for (const p of houses) {
+    let best = reach, on = -1, at = 0;
+    curves.forEach((c, i) => c.forEach(([x, y], k) => { const d = (p.x - x) ** 2 + (p.y - y) ** 2; if (d < best) { best = d; on = i; at = k; } }));
+    if (on >= 0) near[on].push({ p, at });
+  }
+  curves.forEach((c, i) => {
+    const list = near[i], [x, y] = c[0];
+    if (c.length === 1 && !list.length) list.push({ p: houses.filter((p) => !p.kind).sort((a, b) => hypot(a.x - x, a.y - y) - hypot(b.x - x, b.y - y))[0], at: 0 }); // a dot needs a house
+    list.sort((a, b) => a.at - b.at).forEach(({ p, at }, k) => { const q = c[round(at + clamp((((k + 0.5) / list.length) * (c.length - 1) - at) * 0.9, -6, 6))]; p.msg = true; p.mx = q[0]; p.my = q[1]; });
+  });
   // The road from the countryside; it fades into the town.
   const road = spline([start.x - 500, 60, start.x, 40, start.x + 400, 55, start.x + 900, 20, edge, 20, -w, 10], 6);
   const f = { x0: -8 * UNIT, x1: 8 * UNIT, y0: -4.9 * UNIT, y1: 4.9 * UNIT };
@@ -129,7 +141,7 @@ const RULES = {
   reach: 180, // the same at level 5; it grows at each level
   fall: 0.5, // seconds for a gift to reach its house
   lastShare: 0.85, // once this share of the gifts is delivered, Santa throws all the others at once: no hunt for the last houses
-  lastTime: 50, // and at this time anyway, seconds: a game lasts less than a minute
+  lastTime: 45, // and at this time anyway, seconds: a game lasts less than a minute
 };
 const FIFTHS = 5; // a level is a fifth of the gifts: each brings a message, a longer reach, more effects and more music
 /** How many fifths of the gifts are delivered. */
@@ -1172,6 +1184,9 @@ function finaleCam(box) {
   const wide = W > H, mx = wide ? 150 : 45, top = wide ? 80 : 60, low = wide ? 130 : 160, w = box.x1 - box.x0 + mx * 2, h = box.y1 - box.y0 + top + low, z = min(W / w, H / h);
   return { x: (box.x0 + box.x1) / 2, y: (box.y0 - top + box.y1 + low) / 2, z };
 }
+/** Where the light of a house is drawn: its place, then for the message its point on the stroke (k from 0 to 1). */
+const lightAt = (h, k) => (h.msg ? [lerp(h.x, h.mx, k * SLIDE), lerp(h.y, h.my, k * SLIDE)] : [h.x, h.y]);
+const SLIDE = 0.85; // not quite on it: still houses, not a line
 const SYNC_T = 3; // seconds for the blinking to fall into step
 const BLINK = 2.6; // then seconds for one turn: the message, the rest of the town
 const MESSAGE = 0.6; // share of the turn for the message
@@ -1200,7 +1215,7 @@ const finaleScene = {
   growHalo() {
     const hs = this.g.town.houses, img = glow(max(5, round(32 * this.end.z)), '#ff961e'), layers = this.halo.map((c) => c.getContext('2d'));
     for (const x of layers) { x.globalCompositeOperation = 'lighter'; x.globalAlpha = 0.8; }
-    for (let n = this.finished ? 80 : 14; n && this.haloed < hs.length; n--) { const h = hs[this.haloed++]; layers[h.msg ? 0 : 1].drawImage(img, sx(h.x, this.end) - (img.width >> 1), sy(h.y, this.end) - (img.width >> 1)); }
+    for (let n = this.finished ? 80 : 14; n && this.haloed < hs.length; n--) { const h = hs[this.haloed++], [x, y] = lightAt(h, 1); layers[h.msg ? 0 : 1].drawImage(img, sx(x, this.end) - (img.width >> 1), sy(y, this.end) - (img.width >> 1)); }
   },
   start() { if (this.t > ZOOM_T + SYNC_T + 1) { setScene(gameScene); startMusic(0); } },
   camera() {
@@ -1262,11 +1277,11 @@ const finaleScene = {
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     // From up there each lit house is a golden pixel. Three shades of light are enough, drawn one after the other.
     if (dark > 0) {
-      const d = max(2, round(11 * cam.z)), hs = g.town.houses, light = hs.map((h) => (since > 0 ? blink(h, since) : 1));
+      const d = max(2, round(11 * cam.z)), hs = g.town.houses, slide = ease(clamp(since / SYNC_T)), light = hs.map((h) => (since > 0 ? blink(h, since) : 1));
       ctx.globalAlpha = dark;
       [['#8a5a2a', 0.15, 0.5], ['#ffb03a', 0.5, 0.95], ['#ffe25a', 0.95, 2]].forEach(([c, lo, hi]) => {
         ctx.fillStyle = c;
-        for (let i = 0; i < hs.length; i++) if (light[i] >= lo && light[i] < hi) { const e = hs[i].msg && this.synced ? d + 1 : d; ctx.fillRect(sx(hs[i].x, cam) - (e >> 1), sy(hs[i].y, cam) - (e >> 1), e, e); }
+        for (let i = 0; i < hs.length; i++) if (light[i] >= lo && light[i] < hi) { const e = hs[i].msg && this.synced ? d + 1 : d, [x, y] = lightAt(hs[i], slide); ctx.fillRect(sx(x, cam) - (e >> 1), sy(y, cam) - (e >> 1), e, e); }
       });
       ctx.globalAlpha = 1;
     }
